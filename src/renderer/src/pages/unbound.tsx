@@ -9,6 +9,7 @@ import {
   getUnboundQueryLog,
   getUnboundStats,
   getUnboundStatus,
+  getMihomoMonitorStats,
   patchUnboundConfig,
   restartUnbound,
   startUnbound,
@@ -16,34 +17,57 @@ import {
 } from '@renderer/utils/ipc'
 import type { IUnboundConfig, IUnboundStatus } from '../../../shared/unbound'
 
+const formatBytes = (bytes: number): string => {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
+  const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1)
+  return `${(bytes / 1024 ** index).toFixed(index === 0 ? 0 : 2)} ${units[index]}`
+}
+
 const Unbound: React.FC = () => {
   const [config, setConfig] = useState<IUnboundConfig | null>(null)
   const [status, setStatus] = useState<IUnboundStatus | null>(null)
   const [generated, setGenerated] = useState('')
   const [stats, setStats] = useState<Record<string, string>>({})
   const [queryLog, setQueryLog] = useState<string[]>([])
+  const [monitor, setMonitor] = useState<Awaited<ReturnType<typeof getMihomoMonitorStats>> | null>(
+    null
+  )
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
 
   const refresh = useCallback(async (): Promise<void> => {
-    const [nextConfig, nextStatus, nextGenerated, nextStats, nextQueryLog] = await Promise.all([
-      getUnboundConfig(),
-      getUnboundStatus(),
-      getUnboundGeneratedConfig(),
-      getUnboundStats(),
-      getUnboundQueryLog(200)
-    ])
+    const [nextConfig, nextStatus, nextGenerated, nextStats, nextQueryLog, nextMonitor] =
+      await Promise.all([
+        getUnboundConfig(),
+        getUnboundStatus(),
+        getUnboundGeneratedConfig(),
+        getUnboundStats(),
+        getUnboundQueryLog(200),
+        getMihomoMonitorStats()
+      ])
     setConfig(nextConfig)
     setStatus(nextStatus)
     setGenerated(nextGenerated)
     setStats(nextStats)
     setQueryLog(nextQueryLog)
+    setMonitor(nextMonitor)
   }, [])
 
   useEffect(() => {
     void refresh()
     const timer = window.setInterval(() => {
-      void getUnboundStatus().then(setStatus)
+      void Promise.all([
+        getUnboundStatus(),
+        getUnboundStats(),
+        getUnboundQueryLog(200),
+        getMihomoMonitorStats()
+      ]).then(([nextStatus, nextStats, nextQueryLog, nextMonitor]) => {
+        setStatus(nextStatus)
+        setStats(nextStats)
+        setQueryLog(nextQueryLog)
+        setMonitor(nextMonitor)
+      })
     }, 2000)
     return () => window.clearInterval(timer)
   }, [refresh])
@@ -206,6 +230,49 @@ const Unbound: React.FC = () => {
               </div>
             ))}
           </div>
+        )}
+      </SettingCard>
+
+      <SettingCard title="Mihomo 流量与连接监控">
+        {!monitor?.online ? (
+          <div className="text-sm opacity-70">
+            Mihomo 监控接口未响应（127.0.0.1:15455，仅本机回环）。
+          </div>
+        ) : (
+          <>
+            <div className="mb-3 grid grid-cols-2 gap-2 text-sm md:grid-cols-4">
+              <div className="rounded bg-default-100 p-2">
+                <div className="text-xs opacity-60">活动连接</div>
+                <div className="font-mono text-lg">{monitor.connections}</div>
+              </div>
+              <div className="rounded bg-default-100 p-2">
+                <div className="text-xs opacity-60">累计上传</div>
+                <div className="font-mono text-lg">{formatBytes(monitor.uploadTotal)}</div>
+              </div>
+              <div className="rounded bg-default-100 p-2">
+                <div className="text-xs opacity-60">累计下载</div>
+                <div className="font-mono text-lg">{formatBytes(monitor.downloadTotal)}</div>
+              </div>
+              <div className="rounded bg-default-100 p-2">
+                <div className="text-xs opacity-60">内存占用</div>
+                <div className="font-mono text-lg">{formatBytes(monitor.memoryInuse)}</div>
+              </div>
+            </div>
+            <div className="max-h-64 overflow-auto text-xs">
+              {monitor.activeChains.map((conn, index) => (
+                <div
+                  key={`${conn.host}-${index}`}
+                  className="flex justify-between gap-3 border-b border-default-100 py-1"
+                >
+                  <span className="truncate">{conn.host || '(IP connection)'}</span>
+                  <span className="shrink-0 opacity-70">{conn.chains.join(' ← ')}</span>
+                  <span className="shrink-0 font-mono">
+                    ↑{formatBytes(conn.upload)} ↓{formatBytes(conn.download)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </>
         )}
       </SettingCard>
 

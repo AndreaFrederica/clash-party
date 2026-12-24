@@ -107,6 +107,7 @@ import {
   getUnboundGeneratedConfig,
   getUnboundQueryLog,
   getUnboundStats,
+  getMihomoMonitorStats,
   getUnboundStatus,
   patchUnboundConfig as writeUnboundConfig,
   restartUnbound,
@@ -383,6 +384,7 @@ const asyncHandlers: Record<string, AsyncFn> = {
   getUnboundGeneratedConfig,
   getUnboundStats,
   getUnboundQueryLog,
+  getMihomoMonitorStats,
   patchUnboundConfig: async (patch: Partial<IUnboundConfig>) => {
     const result = await writeUnboundConfig(patch)
     await restartCore()

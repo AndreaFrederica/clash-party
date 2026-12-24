@@ -100,6 +100,7 @@ const validInvokeChannels = [
   'getUnboundGeneratedConfig',
   'getUnboundStats',
   'getUnboundQueryLog',
+  'getMihomoMonitorStats',
   'patchUnboundConfig',
   'startUnbound',
   'stopUnbound',

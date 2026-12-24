@@ -10,6 +10,7 @@ import {
 import { isIP } from 'net'
 import path from 'path'
 import { promisify } from 'util'
+import { randomBytes } from 'crypto'
 import { app } from 'electron'
 import { dataDir, resourcesDir } from '../utils/dirs'
 import {
@@ -36,6 +37,8 @@ let lastGenerated = ''
 let lastConfigPath = generatedConfigPath()
 let lastBinaryPath: string | null = null
 let startPromise: Promise<void> | null = null
+const MIHOMO_MONITOR_PORT = 15455
+const mihomoMonitorSecret = randomBytes(24).toString('hex')
 
 export async function getUnboundConfig(): Promise<IUnboundConfig> {
   try {
@@ -256,6 +259,12 @@ export async function applyUnboundToMihomoConfig(profile: IMihomoConfig): Promis
   delete dns['proxy-server-nameserver-policy']
   delete profile.hosts
 
+  // Dedicated loopback controller used by the Party monitor panels. The
+  // renderer never receives the secret; main process queries it and returns
+  // only the aggregated snapshot.
+  profile['external-controller'] = `${UNBOUND_HOST}:${MIHOMO_MONITOR_PORT}`
+  profile.secret = mihomoMonitorSecret
+
   await ensureUnboundRunning(binaryPath, generated)
   return true
 }
@@ -444,4 +453,66 @@ export async function getUnboundQueryLog(limit = 200): Promise<string[]> {
         / info: \S+ \S+\. (A|AAAA|CNAME|HTTPS|SVCB|TXT|MX|NS|SOA|PTR) IN /.test(line)
     )
     .slice(-Math.max(1, Math.min(limit, 1000)))
+}
+
+export interface IMihomoMonitorSnapshot {
+  online: boolean
+  connections: number
+  uploadTotal: number
+  downloadTotal: number
+  memoryInuse: number
+  activeChains: Array<{ host: string; chains: string[]; upload: number; download: number }>
+}
+
+/** Read Mihomo's existing controller metrics for the unified monitor page. */
+export async function getMihomoMonitorStats(): Promise<IMihomoMonitorSnapshot> {
+  const empty: IMihomoMonitorSnapshot = {
+    online: false,
+    connections: 0,
+    uploadTotal: 0,
+    downloadTotal: 0,
+    memoryInuse: 0,
+    activeChains: []
+  }
+  try {
+    const headers = { Authorization: `Bearer ${mihomoMonitorSecret}` }
+    const [connectionsRes, memoryRes] = await Promise.all([
+      fetch(`http://${UNBOUND_HOST}:${MIHOMO_MONITOR_PORT}/connections`, {
+        headers,
+        signal: AbortSignal.timeout(3000)
+      }),
+      fetch(`http://${UNBOUND_HOST}:${MIHOMO_MONITOR_PORT}/memory`, {
+        headers,
+        signal: AbortSignal.timeout(3000)
+      })
+    ])
+    if (!connectionsRes.ok) return empty
+    const body = (await connectionsRes.json()) as {
+      downloadTotal?: number
+      uploadTotal?: number
+      connections?: Array<{
+        metadata?: { host?: string; destinationIP?: string }
+        chains?: string[]
+        download?: number
+        upload?: number
+      }>
+    }
+    const memory = memoryRes.ok ? ((await memoryRes.json()) as { inuse?: number }) : {}
+    const connections = body.connections ?? []
+    return {
+      online: true,
+      connections: connections.length,
+      uploadTotal: body.uploadTotal ?? 0,
+      downloadTotal: body.downloadTotal ?? 0,
+      memoryInuse: memory.inuse ?? 0,
+      activeChains: connections.slice(0, 30).map((item) => ({
+        host: item.metadata?.host ?? item.metadata?.destinationIP ?? '',
+        chains: item.chains ?? [],
+        upload: item.upload ?? 0,
+        download: item.download ?? 0
+      }))
+    }
+  } catch {
+    return empty
+  }
 }

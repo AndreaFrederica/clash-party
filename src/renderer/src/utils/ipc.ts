@@ -187,6 +187,14 @@ interface IpcApi {
   getUnboundGeneratedConfig: () => Promise<string>
   getUnboundStats: () => Promise<Record<string, string>>
   getUnboundQueryLog: (limit?: number) => Promise<string[]>
+  getMihomoMonitorStats: () => Promise<{
+    online: boolean
+    connections: number
+    uploadTotal: number
+    downloadTotal: number
+    memoryInuse: number
+    activeChains: Array<{ host: string; chains: string[]; upload: number; download: number }>
+  }>
   patchUnboundConfig: (patch: Partial<IUnboundConfig>) => Promise<IUnboundConfig>
   startUnbound: () => Promise<void>
   stopUnbound: () => Promise<void>
@@ -404,6 +412,7 @@ export const {
   getUnboundGeneratedConfig,
   getUnboundStats,
   getUnboundQueryLog,
+  getMihomoMonitorStats,
   patchUnboundConfig,
   startUnbound,
   stopUnbound,

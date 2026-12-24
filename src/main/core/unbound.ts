@@ -192,6 +192,45 @@ async function resolveLocalData(
 }
 
 /**
+ * Unbound selects a forward-zone for every name independently. If an
+ * excluded (real-IP) name is a CNAME, the target is outside that zone and
+ * would otherwise fall back to the Fake-IP forward-zone. Discover the CNAME
+ * targets now and add them to the real-IP allow list as well.
+ */
+async function expandRealDomains(domains: string[]): Promise<string[]> {
+  const result = new Set(domains)
+  const queue: string[] = []
+  for (const raw of domains) {
+    if (raw.includes('*') || raw.startsWith('+.')) continue
+    const host = raw.trim().toLowerCase().replace(/\.$/, '')
+    if (/^[a-z0-9][a-z0-9._-]*$/.test(host)) queue.push(host)
+  }
+  const dnsPromises = await import('node:dns/promises')
+  const visited = new Set<string>()
+  let inspected = 0
+  while (queue.length > 0 && inspected < 128) {
+    const host = queue.shift() as string
+    if (visited.has(host)) continue
+    visited.add(host)
+    inspected++
+    try {
+      const targets = await dnsPromises.resolveCname(host)
+      for (const rawTarget of targets) {
+        const target = rawTarget.toLowerCase().replace(/\.$/, '')
+        if (!/^[a-z0-9][a-z0-9._-]*$/.test(target)) continue
+        if (!result.has(target)) {
+          result.add(target)
+          queue.push(target)
+        }
+      }
+    } catch {
+      // No CNAME (or lookup unavailable): the zone itself is enough.
+    }
+  }
+  return [...result]
+}
+
+/**
  * Generate unbound.conf from the Mihomo config that is about to be written,
  * start the sidecar, then rewrite only Mihomo's real-DNS paths to the local
  * forwarder. Mihomo keeps its Fake-IP inbound and routing map unchanged.
@@ -223,9 +262,10 @@ export async function applyUnboundToMihomoConfig(profile: IMihomoConfig): Promis
   const mihomoListen = String(rawDns?.listen ?? '').trim()
   const fakeIPUpstream =
     fakeIPMode && mihomoListen ? mihomoListen.replace(/:(\d+)$/, '@$1') : undefined
-  const realDomains = Array.isArray(rawDns?.['fake-ip-filter'])
+  const filterDomains = Array.isArray(rawDns?.['fake-ip-filter'])
     ? rawDns['fake-ip-filter'].filter((v): v is string => typeof v === 'string')
     : []
+  const realDomains = fakeIPMode ? await expandRealDomains(filterDomains) : filterDomains
   const generated = buildUnboundConfig({
     port: config.port,
     controlPort: config.controlPort,

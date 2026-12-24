@@ -33,6 +33,10 @@ const Unbound: React.FC = () => {
   const [monitor, setMonitor] = useState<Awaited<ReturnType<typeof getMihomoMonitorStats>> | null>(
     null
   )
+  const [search, setSearch] = useState('')
+  const [history, setHistory] = useState<
+    Array<{ t: number; queries: number; hits: number; rec: number }>
+  >([])
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
 
@@ -52,6 +56,15 @@ const Unbound: React.FC = () => {
     setStats(nextStats)
     setQueryLog(nextQueryLog)
     setMonitor(nextMonitor)
+    setHistory((previous) => [
+      ...previous.slice(-59),
+      {
+        t: Date.now(),
+        queries: Number(nextStats['total.num.queries'] ?? 0),
+        hits: Number(nextStats['total.num.cachehits'] ?? 0),
+        rec: Number(nextStats['total.num.recursivereplies'] ?? 0)
+      }
+    ])
   }, [])
 
   useEffect(() => {
@@ -67,6 +80,15 @@ const Unbound: React.FC = () => {
         setStats(nextStats)
         setQueryLog(nextQueryLog)
         setMonitor(nextMonitor)
+        setHistory((previous) => [
+          ...previous.slice(-59),
+          {
+            t: Date.now(),
+            queries: Number(nextStats['total.num.queries'] ?? 0),
+            hits: Number(nextStats['total.num.cachehits'] ?? 0),
+            rec: Number(nextStats['total.num.recursivereplies'] ?? 0)
+          }
+        ])
       })
     }, 2000)
     return () => window.clearInterval(timer)
@@ -93,6 +115,29 @@ const Unbound: React.FC = () => {
         <div className="p-4 text-sm opacity-70">正在读取 Unbound 配置…</div>
       </BasePage>
     )
+  }
+  const totalQueries = Number(stats['total.num.queries'] ?? 0)
+  const cacheHits = Number(stats['total.num.cachehits'] ?? 0)
+  const recursiveReplies = Number(stats['total.num.recursivereplies'] ?? 0)
+  const cacheHitRate = totalQueries > 0 ? ((cacheHits / totalQueries) * 100).toFixed(1) : '0.0'
+  const visibleLogs = search.trim()
+    ? queryLog.filter((line) => line.toLowerCase().includes(search.trim().toLowerCase()))
+    : queryLog
+  const topDomains = Object.entries(
+    queryLog.reduce<Record<string, number>>((acc, line) => {
+      const match = line.match(
+        /(?:query:|info: \S+) ([^\s]+?)\.? (?:A|AAAA|CNAME|HTTPS|TXT|MX|NS|PTR) IN/
+      )
+      if (match) acc[match[1]] = (acc[match[1]] ?? 0) + 1
+      return acc
+    }, {})
+  )
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 10)
+  const maxQueries = Math.max(1, ...history.map((item) => item.queries))
+  const chartPoint = (value: number, index: number): string => {
+    const x = history.length <= 1 ? 150 : (index / (history.length - 1)) * 300
+    return `${x.toFixed(1)},${(76 - (value / maxQueries) * 68).toFixed(1)}`
   }
 
   const save = (): Promise<void> =>
@@ -219,17 +264,54 @@ const Unbound: React.FC = () => {
             暂无统计数据。请确认 Unbound 正在运行，且资源目录包含 unbound-control.exe。
           </div>
         ) : (
-          <div className="grid max-h-72 grid-cols-1 gap-1 overflow-auto text-xs md:grid-cols-2">
-            {Object.entries(stats).map(([key, value]) => (
-              <div
-                key={key}
-                className="flex justify-between gap-3 rounded bg-default-100 px-2 py-1"
-              >
-                <span className="opacity-70">{key}</span>
-                <span className="font-mono">{value}</span>
+          <>
+            <div className="mb-3 grid grid-cols-2 gap-2 text-sm md:grid-cols-4">
+              <div className="rounded bg-default-100 p-2">
+                <div className="text-xs opacity-60">总查询数</div>
+                <div className="font-mono text-lg">{totalQueries}</div>
               </div>
-            ))}
-          </div>
+              <div className="rounded bg-default-100 p-2">
+                <div className="text-xs opacity-60">缓存命中</div>
+                <div className="font-mono text-lg">{cacheHits}</div>
+              </div>
+              <div className="rounded bg-default-100 p-2">
+                <div className="text-xs opacity-60">缓存命中率</div>
+                <div className="font-mono text-lg">{cacheHitRate}%</div>
+              </div>
+              <div className="rounded bg-default-100 p-2">
+                <div className="text-xs opacity-60">递归回复</div>
+                <div className="font-mono text-lg">{recursiveReplies}</div>
+              </div>
+            </div>
+            <div className="mb-3">
+              <div className="mb-1 text-xs opacity-60">查询量历史曲线（每 2 秒采样）</div>
+              <svg viewBox="0 0 300 80" className="h-24 w-full rounded bg-default-100">
+                <polyline
+                  fill="none"
+                  stroke="#3b82f6"
+                  strokeWidth="1.5"
+                  points={history.map((item, index) => chartPoint(item.queries, index)).join(' ')}
+                />
+                <polyline
+                  fill="none"
+                  stroke="#22c55e"
+                  strokeWidth="1.5"
+                  points={history.map((item, index) => chartPoint(item.hits, index)).join(' ')}
+                />
+              </svg>
+            </div>
+            <div className="grid max-h-72 grid-cols-1 gap-1 overflow-auto text-xs md:grid-cols-2">
+              {Object.entries(stats).map(([key, value]) => (
+                <div
+                  key={key}
+                  className="flex justify-between gap-3 rounded bg-default-100 px-2 py-1"
+                >
+                  <span className="opacity-70">{key}</span>
+                  <span className="font-mono">{value}</span>
+                </div>
+              ))}
+            </div>
+          </>
         )}
       </SettingCard>
 
@@ -277,11 +359,29 @@ const Unbound: React.FC = () => {
       </SettingCard>
 
       <SettingCard title={`实时 DNS 查询日志（最近 ${queryLog.length} 条）`}>
+        <div className="mb-3 flex items-center gap-3">
+          <Input
+            size="sm"
+            placeholder="搜索域名、IP、rcode、qtype…"
+            value={search}
+            onValueChange={setSearch}
+          />
+          <span className="shrink-0 text-xs opacity-70">
+            {topDomains.length > 0
+              ? `Top: ${topDomains
+                  .slice(0, 3)
+                  .map(([domain, count]) => `${domain}(${count})`)
+                  .join(' · ')}`
+              : `匹配 ${visibleLogs.length} 条`}
+          </span>
+        </div>
         {queryLog.length === 0 ? (
           <div className="text-sm opacity-70">暂无 query/reply 日志。</div>
+        ) : visibleLogs.length === 0 ? (
+          <div className="text-sm opacity-70">没有匹配的日志。</div>
         ) : (
           <pre className="max-h-80 overflow-auto whitespace-pre-wrap text-xs">
-            {queryLog.join('\n')}
+            {visibleLogs.join('\n')}
           </pre>
         )}
       </SettingCard>

@@ -1,4 +1,5 @@
 import {
+  Avatar,
   Badge,
   Button,
   Card,
@@ -12,11 +13,25 @@ import {
 } from '@heroui/react'
 import BasePage from '@renderer/components/base/base-page'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { getUnboundQueryLog, getUnboundStats } from '@renderer/utils/ipc'
-import { parseUnboundDnsRecords, type DnsRecord } from '@renderer/utils/dns-log'
+import {
+  getAppInfo,
+  getMihomoMonitorStats,
+  getUnboundConfig,
+  getUnboundGeneratedConfig,
+  getUnboundQueryLog,
+  getUnboundStats
+} from '@renderer/utils/ipc'
+import {
+  createDnsUpstreamResolver,
+  parseUnboundDnsRecords,
+  type DnsRecord
+} from '@renderer/utils/dns-log'
+import { connectionFallbackIcon } from '@renderer/utils/connection-icon'
+import { platform } from '@renderer/utils/init'
 import { IoMdPause, IoMdPlay } from 'react-icons/io'
 import { TbRefresh, TbWorldWww } from 'react-icons/tb'
 import dayjs from '@renderer/utils/dayjs'
+import type { IUnboundConfig } from '../../../shared/unbound'
 
 type RcodeTab = 'all' | 'ok' | 'other'
 const QTYPES = ['ALL', 'A', 'AAAA', 'CNAME', 'HTTPS', 'SVCB', 'TXT', 'MX', 'NS', 'SOA', 'PTR']
@@ -29,14 +44,25 @@ const DnsRecords: React.FC = () => {
   const [qtype, setQtype] = useState('ALL')
   const [paused, setPaused] = useState(false)
   const [rate, setRate] = useState(0)
+  const [monitor, setMonitor] = useState<Awaited<ReturnType<typeof getMihomoMonitorStats>> | null>(
+    null
+  )
+  const [unboundConfig, setUnboundConfig] = useState<IUnboundConfig | null>(null)
+  const [generatedConfig, setGeneratedConfig] = useState('')
+  const [appInfos, setAppInfos] = useState<Record<string, IAppInfo>>({})
   const previousSampleRef = useRef<{ queries: number; time: number } | null>(null)
 
   const load = useCallback(async (): Promise<void> => {
     try {
-      const [lines, nextStats] = await Promise.all([getUnboundQueryLog(1000), getUnboundStats()])
+      const [lines, nextStats, nextMonitor] = await Promise.all([
+        getUnboundQueryLog(1000),
+        getUnboundStats(),
+        getMihomoMonitorStats()
+      ])
       const parsed = parseUnboundDnsRecords(lines).reverse()
       setRecords(parsed)
       setStats(nextStats)
+      setMonitor(nextMonitor)
       const queries = Number(nextStats['total.num.queries'] ?? 0)
       const previous = previousSampleRef.current
       const now = Date.now()
@@ -58,6 +84,44 @@ const DnsRecords: React.FC = () => {
     const timer = window.setInterval(() => void load(), 1500)
     return (): void => window.clearInterval(timer)
   }, [paused, load])
+
+  useEffect(() => {
+    let alive = true
+    void Promise.all([getUnboundConfig(), getUnboundGeneratedConfig()])
+      .then(([config, generated]) => {
+        if (!alive) return
+        setUnboundConfig(config)
+        setGeneratedConfig(generated)
+      })
+      .catch(() => {})
+    return (): void => {
+      alive = false
+    }
+  }, [])
+
+  const processPaths = useMemo(
+    () =>
+      [...new Set((monitor?.activeChains ?? []).map((item) => item.processPath).filter(Boolean))]
+        .sort()
+        .join('\n'),
+    [monitor]
+  )
+
+  useEffect(() => {
+    let alive = true
+    const paths = processPaths ? processPaths.split('\n') : []
+    void Promise.all(
+      paths.map(async (processPath) => [
+        processPath,
+        await getAppInfo({ processPath }).catch(() => ({ name: '', icon: '' }))
+      ])
+    ).then((entries) => {
+      if (alive) setAppInfos(Object.fromEntries(entries as Array<[string, IAppInfo]>))
+    })
+    return (): void => {
+      alive = false
+    }
+  }, [processPaths])
 
   const counts = useMemo(
     () => ({
@@ -84,6 +148,22 @@ const DnsRecords: React.FC = () => {
   const totalQueries = Number(stats['total.num.queries'] ?? 0)
   const cacheHits = Number(stats['total.num.cachehits'] ?? 0)
   const cacheHitRate = totalQueries > 0 ? ((cacheHits / totalQueries) * 100).toFixed(1) : '0.0'
+  const processByDomain = new Map<string, { name: string; path: string }>()
+  for (const connection of monitor?.activeChains ?? []) {
+    if (!connection.process) continue
+    for (const host of [connection.host, connection.sniffHost]) {
+      const key = host.toLowerCase().replace(/\.$/, '')
+      if (key) {
+        processByDomain.set(key, {
+          name: connection.process.replace(/\.exe$/i, ''),
+          path: connection.processPath
+        })
+      }
+    }
+  }
+  const upstreamResolver = unboundConfig
+    ? createDnsUpstreamResolver(generatedConfig, unboundConfig)
+    : null
 
   return (
     <BasePage
@@ -187,61 +267,99 @@ const DnsRecords: React.FC = () => {
       {paused && (
         <div className="px-4 pt-2 text-xs text-warning">已暂停刷新，显示暂停前的记录。</div>
       )}
+      <div className="px-4 pt-2 text-xs opacity-60">
+        软件来源通过目标域名与 Mihomo 当前活动连接关联；纯 DNS
+        查询或没有活动连接的记录无法确定软件。
+      </div>
       {filteredRecords.length === 0 ? (
         <div className="p-8 text-center text-sm opacity-60">
           {records.length === 0 ? '暂无 DNS 解析记录' : '没有匹配的 DNS 记录'}
         </div>
       ) : (
         <div>
-          {filteredRecords.map((record, index) => (
-            <div
-              key={`${record.timestamp ?? 0}-${index}-${record.domain}-${record.qtype}`}
-              className="px-2 pb-2 first:pt-2"
-            >
-              <Card className="w-full">
-                <div className="flex w-full items-center">
-                  <div className="ml-3 flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-default-100">
-                    <TbWorldWww className="text-[28px]" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 px-3 pt-3">
-                      <span
-                        className="min-w-0 flex-1 truncate text-left font-medium"
-                        title={record.domain}
-                      >
-                        {record.domain}
-                      </span>
-                      <small className="shrink-0 text-foreground-500">
-                        {record.timestamp ? dayjs(record.timestamp * 1000).format('HH:mm:ss') : ''}
-                      </small>
+          {filteredRecords.map((record, index) => {
+            const source = processByDomain.get(record.domain.toLowerCase())
+            const appInfo = source ? appInfos[source.path] : undefined
+            const processName = appInfo?.name || source?.name || record.client
+            const upstream = upstreamResolver ? upstreamResolver(record) : '未知'
+            return (
+              <div
+                key={`${record.timestamp ?? 0}-${index}-${record.domain}-${record.qtype}`}
+                className="px-2 pb-2 first:pt-2"
+              >
+                <Card className="w-full">
+                  <div className="flex w-full items-center">
+                    <Avatar
+                      size="lg"
+                      radius="sm"
+                      src={appInfo?.icon || ''}
+                      showFallback
+                      fallback={
+                        source ? (
+                          <img
+                            src={connectionFallbackIcon(platform, source.path)}
+                            alt=""
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <TbWorldWww className="text-[28px]" />
+                        )
+                      }
+                      className="ml-2 h-12 w-12 shrink-0 bg-transparent"
+                      classNames={{ fallback: 'w-full h-full' }}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 px-3 pt-3">
+                        <span
+                          className="min-w-0 flex-1 truncate text-left font-medium"
+                          title={record.domain}
+                        >
+                          {processName} → {record.domain}
+                        </span>
+                        <small className="shrink-0 text-foreground-500">
+                          {record.timestamp
+                            ? dayjs(record.timestamp * 1000).format('HH:mm:ss')
+                            : ''}
+                        </small>
+                      </div>
+                      <div className="flex gap-1 overflow-x-auto no-scrollbar px-3 pb-3 pt-2">
+                        <Chip
+                          color={record.rcode === 'NOERROR' ? 'success' : 'danger'}
+                          size="sm"
+                          radius="sm"
+                          variant="dot"
+                        >
+                          {record.rcode}
+                        </Chip>
+                        <Chip size="sm" radius="sm" variant="bordered">
+                          {record.qtype}
+                        </Chip>
+                        <Chip size="sm" radius="sm" variant="bordered">
+                          {record.latencyMs !== null ? `${record.latencyMs.toFixed(1)} ms` : '—'}
+                        </Chip>
+                        <Chip size="sm" radius="sm" variant="bordered">
+                          客户端 {record.client}
+                        </Chip>
+                        <Chip
+                          color="secondary"
+                          size="sm"
+                          radius="sm"
+                          variant="bordered"
+                          className="max-w-full"
+                          title={`按规则推导的上游路由：${upstream}`}
+                        >
+                          上游 {upstream}
+                        </Chip>
+                        <Chip color="primary" size="sm" radius="sm" variant="bordered">
+                          Unbound DNS
+                        </Chip>
+                      </div>
                     </div>
-                    <div className="flex gap-1 overflow-x-auto no-scrollbar px-3 pb-3 pt-2">
-                      <Chip
-                        color={record.rcode === 'NOERROR' ? 'success' : 'danger'}
-                        size="sm"
-                        radius="sm"
-                        variant="dot"
-                      >
-                        {record.rcode}
-                      </Chip>
-                      <Chip size="sm" radius="sm" variant="bordered">
-                        {record.qtype}
-                      </Chip>
-                      <Chip size="sm" radius="sm" variant="bordered">
-                        {record.latencyMs !== null ? `${record.latencyMs.toFixed(1)} ms` : '—'}
-                      </Chip>
-                      <Chip size="sm" radius="sm" variant="bordered">
-                        客户端 {record.client}
-                      </Chip>
-                      <Chip color="primary" size="sm" radius="sm" variant="bordered">
-                        Unbound DNS
-                      </Chip>
-                    </div>
                   </div>
-                </div>
-              </Card>
-            </div>
-          ))}
+                </Card>
+              </div>
+            )
+          })}
         </div>
       )}
     </BasePage>

@@ -652,7 +652,17 @@ export interface IMihomoMonitorSnapshot {
   uploadTotal: number
   downloadTotal: number
   memoryInuse: number
-  activeChains: Array<{ host: string; chains: string[]; upload: number; download: number }>
+  activeChains: Array<{
+    host: string
+    sniffHost: string
+    process: string
+    processPath: string
+    sourceIP: string
+    sourcePort: string
+    chains: string[]
+    upload: number
+    download: number
+  }>
 }
 
 /** Read Mihomo's existing controller metrics for the unified monitor page. */
@@ -682,7 +692,15 @@ export async function getMihomoMonitorStats(): Promise<IMihomoMonitorSnapshot> {
       downloadTotal?: number
       uploadTotal?: number
       connections?: Array<{
-        metadata?: { host?: string; destinationIP?: string }
+        metadata?: {
+          host?: string
+          sniffHost?: string
+          destinationIP?: string
+          process?: string
+          processPath?: string
+          sourceIP?: string
+          sourcePort?: string
+        }
         chains?: string[]
         download?: number
         upload?: number
@@ -695,8 +713,13 @@ export async function getMihomoMonitorStats(): Promise<IMihomoMonitorSnapshot> {
       uploadTotal: body.uploadTotal ?? 0,
       downloadTotal: body.downloadTotal ?? 0,
       memoryInuse: 0,
-      activeChains: connections.slice(0, 30).map((item) => ({
-        host: item.metadata?.host ?? item.metadata?.destinationIP ?? '',
+      activeChains: connections.slice(0, 500).map((item) => ({
+        host: item.metadata?.host ?? item.metadata?.sniffHost ?? item.metadata?.destinationIP ?? '',
+        sniffHost: item.metadata?.sniffHost ?? '',
+        process: item.metadata?.process ?? '',
+        processPath: item.metadata?.processPath ?? '',
+        sourceIP: item.metadata?.sourceIP ?? '',
+        sourcePort: item.metadata?.sourcePort ?? '',
         chains: item.chains ?? [],
         upload: item.upload ?? 0,
         download: item.download ?? 0

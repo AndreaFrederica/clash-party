@@ -193,7 +193,17 @@ interface IpcApi {
     uploadTotal: number
     downloadTotal: number
     memoryInuse: number
-    activeChains: Array<{ host: string; chains: string[]; upload: number; download: number }>
+    activeChains: Array<{
+      host: string
+      sniffHost: string
+      process: string
+      processPath: string
+      sourceIP: string
+      sourcePort: string
+      chains: string[]
+      upload: number
+      download: number
+    }>
   }>
   patchUnboundConfig: (patch: Partial<IUnboundConfig>) => Promise<IUnboundConfig>
   startUnbound: () => Promise<void>
@@ -554,6 +564,8 @@ export function updateTrayIconImmediate(sysProxyEnabled: boolean, tunEnabled: bo
   window.electron.ipcRenderer.invoke('updateTrayIconImmediate', sysProxyEnabled, tunEnabled)
 }
 
-export function getAppInfo(metadata: IMihomoConnectionDetail['metadata']): Promise<IAppInfo> {
+export function getAppInfo(
+  metadata: Partial<IMihomoConnectionDetail['metadata']>
+): Promise<IAppInfo> {
   return invoke<IAppInfo>('getAppInfo', metadata)
 }

@@ -33,3 +33,19 @@ under `resources/unbound`.
 - `https://www.gstatic.com/generate_204`: four HTTP 204 responses (0.19-0.49s)
 - `https://example.com/`: HTTP 200 (~0.21s)
 - Original subscription used without the earlier YAML hosts override.
+
+## DNS modes
+
+`unbound/config.json` has `dnsMode`:
+
+- `fake-ip` (default): Unbound fronts Mihomo. Ordinary names are forwarded to
+  Mihomo's Fake-IP listener; `hosts`, local data and `fake-ip-filter` names
+  (including CNAME targets) resolve to real addresses through Unbound DoH.
+- `real-ip`: Unbound resolves every ordinary name through its native DoH
+  upstream and Mihomo runtime DNS is switched to `enhanced-mode: redir-host`.
+  Verified: `example.com` returns Cloudflare real A records and proxy traffic
+  still returns HTTP 204.
+
+The Unbound settings page exposes this as the "真实 IP 模式" switch. Monitor
+snapshots use `/connections` (one-shot JSON); `/memory` is a streaming endpoint
+on this Mihomo build and must not be awaited before returning the snapshot.

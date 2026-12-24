@@ -258,7 +258,8 @@ export async function applyUnboundToMihomoConfig(profile: IMihomoConfig): Promis
     return false
   }
   const localData = await resolveLocalData(profile.hosts)
-  const fakeIPMode = rawDns?.['enhanced-mode'] === 'fake-ip'
+  const realIPMode = config.dnsMode === 'real-ip'
+  const fakeIPMode = !realIPMode && rawDns?.['enhanced-mode'] === 'fake-ip'
   const mihomoListen = String(rawDns?.listen ?? '').trim()
   const fakeIPUpstream =
     fakeIPMode && mihomoListen ? mihomoListen.replace(/:(\d+)$/, '@$1') : undefined
@@ -289,6 +290,11 @@ export async function applyUnboundToMihomoConfig(profile: IMihomoConfig): Promis
   const dns = profile.dns as IMihomoDNSConfig & Record<string, unknown>
   const localDns = `udp://${UNBOUND_HOST}:${config.port}`
   dns.enable = true
+  if (realIPMode) {
+    // Real-IP mode: Unbound resolves every ordinary domain through DoH and
+    // Mihomo uses redir-host mapping instead of issuing synthetic addresses.
+    dns['enhanced-mode'] = 'redir-host'
+  }
   dns.nameserver = [localDns]
   dns['proxy-server-nameserver'] = [localDns]
   dns['direct-nameserver'] = [localDns]
@@ -516,16 +522,16 @@ export async function getMihomoMonitorStats(): Promise<IMihomoMonitorSnapshot> {
   }
   try {
     const headers = { Authorization: `Bearer ${mihomoMonitorSecret}` }
-    const [connectionsRes, memoryRes] = await Promise.all([
-      fetch(`http://${UNBOUND_HOST}:${MIHOMO_MONITOR_PORT}/connections`, {
+    // /connections is a one-shot JSON snapshot. /memory is a long-lived
+    // streaming endpoint on this Mihomo build, so awaiting its JSON body
+    // would keep the whole monitor snapshot pending forever.
+    const connectionsRes = await fetch(
+      `http://${UNBOUND_HOST}:${MIHOMO_MONITOR_PORT}/connections`,
+      {
         headers,
         signal: AbortSignal.timeout(3000)
-      }),
-      fetch(`http://${UNBOUND_HOST}:${MIHOMO_MONITOR_PORT}/memory`, {
-        headers,
-        signal: AbortSignal.timeout(3000)
-      })
-    ])
+      }
+    )
     if (!connectionsRes.ok) return empty
     const body = (await connectionsRes.json()) as {
       downloadTotal?: number
@@ -537,14 +543,13 @@ export async function getMihomoMonitorStats(): Promise<IMihomoMonitorSnapshot> {
         upload?: number
       }>
     }
-    const memory = memoryRes.ok ? ((await memoryRes.json()) as { inuse?: number }) : {}
     const connections = body.connections ?? []
     return {
       online: true,
       connections: connections.length,
       uploadTotal: body.uploadTotal ?? 0,
       downloadTotal: body.downloadTotal ?? 0,
-      memoryInuse: memory.inuse ?? 0,
+      memoryInuse: 0,
       activeChains: connections.slice(0, 30).map((item) => ({
         host: item.metadata?.host ?? item.metadata?.destinationIP ?? '',
         chains: item.chains ?? [],

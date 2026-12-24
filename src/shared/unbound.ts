@@ -1,5 +1,6 @@
 export interface IUnboundConfig {
   enabled: boolean
+  dnsMode: 'fake-ip' | 'real-ip'
   port: number
   controlPort: number
   logQueries: boolean
@@ -23,6 +24,7 @@ export interface IUnboundStatus {
 
 export const DEFAULT_UNBOUND_CONFIG: IUnboundConfig = {
   enabled: false,
+  dnsMode: 'fake-ip',
   port: 15353,
   controlPort: 15454,
   logQueries: true,
@@ -38,6 +40,7 @@ export function normalizeUnboundConfig(raw: Partial<IUnboundConfig> | null): IUn
   const controlPort = Number(raw?.controlPort)
   return {
     enabled: raw?.enabled === true,
+    dnsMode: raw?.dnsMode === 'real-ip' ? 'real-ip' : 'fake-ip',
     port:
       Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : DEFAULT_UNBOUND_CONFIG.port,
     controlPort:

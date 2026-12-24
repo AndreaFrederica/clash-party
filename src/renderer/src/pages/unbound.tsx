@@ -170,6 +170,18 @@ const Unbound: React.FC = () => {
             onValueChange={(applyToMihomo) => setConfig({ ...config, applyToMihomo })}
           />
         </SettingItem>
+        <SettingItem
+          title="真实 IP 模式（关闭 Fake-IP，所有普通域名由 Unbound 通过 DoH 返回真实地址）"
+          divider
+        >
+          <Switch
+            size="sm"
+            isSelected={config.dnsMode === 'real-ip'}
+            onValueChange={(real) =>
+              setConfig({ ...config, dnsMode: real ? 'real-ip' : 'fake-ip' })
+            }
+          />
+        </SettingItem>
         <SettingItem title="监听端口（仅 127.0.0.1）" divider>
           <Input
             size="sm"
@@ -337,7 +349,9 @@ const Unbound: React.FC = () => {
               </div>
               <div className="rounded bg-default-100 p-2">
                 <div className="text-xs opacity-60">内存占用</div>
-                <div className="font-mono text-lg">{formatBytes(monitor.memoryInuse)}</div>
+                <div className="font-mono text-lg">
+                  {monitor.memoryInuse > 0 ? formatBytes(monitor.memoryInuse) : 'N/A'}
+                </div>
               </div>
             </div>
             <div className="max-h-64 overflow-auto text-xs">

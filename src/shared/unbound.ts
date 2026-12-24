@@ -96,6 +96,10 @@ export interface UnboundConfigInput {
   port: number
   controlPort?: number
   logQueries?: boolean
+  /** When set, ordinary domains are forwarded to Mihomo's Fake-IP DNS listener. */
+  fakeIPUpstream?: string
+  /** Domains excluded from Fake-IP; they are sent to the real DoH upstream. */
+  realDomains?: string[]
   path: string
   endpoints: UnboundEndpoint[]
   bootstrapNameservers: string[]
@@ -133,6 +137,7 @@ export function buildUnboundConfig(input: UnboundConfigInput): string {
     `  https-upstream-connect-timeout: ${input.connectTimeoutMs}`,
     `  https-upstream-idle-timeout: ${input.idleTimeoutMs}`
   ]
+  if (input.fakeIPUpstream) lines.push('  do-not-query-localhost: no')
   for (const ns of input.bootstrapNameservers) {
     if (/^\d{1,3}(\.\d{1,3}){3}$/.test(ns)) {
       lines.push(`  do-not-query-localhost: no`)
@@ -150,7 +155,34 @@ export function buildUnboundConfig(input: UnboundConfigInput): string {
   const endpoints = input.endpoints.filter(
     (e) => e.ip && e.authName && /^\/(?!\/)[^\s]*$/.test(e.path)
   )
-  if (endpoints.length > 0) {
+  if (input.fakeIPUpstream) {
+    // Ordinary client DNS is answered by Mihomo's existing Fake-IP DNS
+    // middleware. Unbound is the client-facing DNS front-end and decides
+    // which names must get real answers.
+    lines.push('', 'forward-zone:', '  name: "."', `  forward-addr: ${input.fakeIPUpstream}`)
+    if (endpoints.length > 0) {
+      const seen = new Set<string>()
+      for (const rawDomain of input.realDomains ?? []) {
+        const domain = rawDomain
+          .trim()
+          .toLowerCase()
+          .replace(/^(\+\.|\*\.)/, '')
+          .replace(/\.$/, '')
+        if (!domain || domain.includes('*') || domain.includes('/')) continue
+        if (!/^[a-z0-9][a-z0-9._-]*$/.test(domain) || seen.has(domain)) continue
+        seen.add(domain)
+        const path = endpoints[0].path
+        lines.push(
+          '',
+          'forward-zone:',
+          `  name: ${unboundQuote(`${domain}.`)}`,
+          '  forward-https-upstream: yes',
+          `  forward-https-path: ${unboundQuote(path)}`
+        )
+        for (const ep of endpoints) lines.push(`  forward-addr: ${ep.ip}#${ep.authName}`)
+      }
+    }
+  } else if (endpoints.length > 0) {
     const path = endpoints[0].path
     lines.push(
       '',

@@ -216,10 +216,19 @@ export async function applyUnboundToMihomoConfig(profile: IMihomoConfig): Promis
     return false
   }
   const localData = await resolveLocalData(profile.hosts)
+  const fakeIPMode = rawDns?.['enhanced-mode'] === 'fake-ip'
+  const mihomoListen = String(rawDns?.listen ?? '').trim()
+  const fakeIPUpstream =
+    fakeIPMode && mihomoListen ? mihomoListen.replace(/:(\d+)$/, '@$1') : undefined
+  const realDomains = Array.isArray(rawDns?.['fake-ip-filter'])
+    ? rawDns['fake-ip-filter'].filter((v): v is string => typeof v === 'string')
+    : []
   const generated = buildUnboundConfig({
     port: config.port,
     controlPort: config.controlPort,
     logQueries: config.logQueries,
+    fakeIPUpstream,
+    realDomains,
     path: config.forwardHttpsPath,
     endpoints,
     bootstrapNameservers: [],

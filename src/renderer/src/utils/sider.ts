@@ -11,6 +11,7 @@ export const SIDER_CARD_ROUTES: Record<SiderCardKey, string> = {
   resource: '/resources',
   override: '/override',
   connection: '/connections',
+  dnsrecord: '/unbound',
   mihomo: '/mihomo',
   dns: '/dns',
   sniff: '/sniffer',
@@ -25,7 +26,18 @@ export function mergeSiderOrder(saved: string[] = []): SiderCardKey[] {
     SIDER_CARD_KEYS.includes(key as SiderCardKey)
   )
   const missing = SIDER_CARD_KEYS.filter((key) => !valid.includes(key))
-  return [...valid, ...missing]
+  const merged = [...valid, ...missing]
+  // Upgrade existing saved sidebars: place the new DNS record card directly
+  // below Connections (once the user reorders it explicitly, it is in saved).
+  if (!saved.includes('dnsrecord')) {
+    const from = merged.indexOf('dnsrecord')
+    const to = merged.indexOf('connection')
+    if (from >= 0 && to >= 0) {
+      merged.splice(from, 1)
+      merged.splice(to + 1, 0, 'dnsrecord')
+    }
+  }
+  return merged
 }
 
 export function getSiderCardRoute(card?: string): string {

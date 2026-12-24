@@ -368,6 +368,7 @@
   "sider.cards.resources": "Ресурсы",
   "sider.cards.override": "Переопределения",
   "sider.cards.connections": "Подключения",
+  "sider.cards.dnsRecords": "DNS-записи",
   "sider.cards.core": "Настройки ядра",
   "sider.cards.dns": "DNS",
   "sider.cards.sniff": "Сниффинг",

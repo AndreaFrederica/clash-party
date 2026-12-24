@@ -31,6 +31,7 @@ export const DEFAULT_SIDER_ORDER: SiderCardKey[] = [
   'resource',
   'override',
   'connection',
+  'dnsrecord',
   'mihomo',
   'dns',
   'sniff',

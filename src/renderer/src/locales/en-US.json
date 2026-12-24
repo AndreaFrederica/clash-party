@@ -410,6 +410,7 @@
   "sider.cards.resources": "Ext. Res.",
   "sider.cards.override": "Override",
   "sider.cards.connections": "Connections",
+  "sider.cards.dnsRecords": "DNS Records",
   "sider.cards.core": "Core Settings",
   "sider.cards.dns": "DNS Override",
   "sider.cards.sniff": "Sniff OVRD",

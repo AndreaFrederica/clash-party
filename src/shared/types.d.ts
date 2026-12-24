@@ -11,6 +11,7 @@ type SiderCardKey =
   | 'resource'
   | 'override'
   | 'connection'
+  | 'dnsrecord'
   | 'mihomo'
   | 'dns'
   | 'sniff'
@@ -317,6 +318,7 @@ interface IAppConfig {
   floatingWindowCompatMode?: boolean
   disableHardwareAcceleration?: boolean
   connectionCardStatus?: CardStatus
+  dnsRecordCardStatus?: CardStatus
   dnsCardStatus?: CardStatus
   logCardStatus?: CardStatus
   hideConnectionCardWave?: boolean

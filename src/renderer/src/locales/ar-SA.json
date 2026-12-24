@@ -410,6 +410,7 @@
   "sider.cards.resources": "الموارد الخارجية",
   "sider.cards.override": "التجاوز",
   "sider.cards.connections": "الاتصالات",
+  "sider.cards.dnsRecords": "سجلات DNS",
   "sider.cards.core": "إعدادات النواة",
   "sider.cards.dns": "تجاوز DNS",
   "sider.cards.sniff": "تجاوز استشعار النطاقات",

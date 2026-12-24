@@ -11,7 +11,7 @@ export const SIDER_CARD_ROUTES: Record<SiderCardKey, string> = {
   resource: '/resources',
   override: '/override',
   connection: '/connections',
-  dnsrecord: '/unbound',
+  dnsrecord: '/dns-records',
   mihomo: '/mihomo',
   dns: '/dns',
   sniff: '/sniffer',

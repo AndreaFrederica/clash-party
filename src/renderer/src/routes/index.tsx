@@ -18,7 +18,8 @@ import {
   Sysproxy,
   Traffic,
   Tun,
-  Unbound
+  Unbound,
+  DnsRecords
 } from './route-pages'
 
 export { useDeferredRoutePreload } from './route-pages'
@@ -67,6 +68,10 @@ const routes = [
   {
     path: '/unbound',
     element: <Unbound />
+  },
+  {
+    path: '/dns-records',
+    element: <DnsRecords />
   },
   {
     path: '/sniffer',

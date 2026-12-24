@@ -18,6 +18,7 @@ import {
   ScriptableContext
 } from 'chart.js'
 import { getUnboundQueryLog, getUnboundStats } from '@renderer/utils/ipc'
+import { parseUnboundDnsRecords, type DnsRecord } from '@renderer/utils/dns-log'
 import SiderItem from './sider-item'
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Filler)
@@ -27,38 +28,13 @@ interface Props {
   expanded?: boolean
 }
 
-interface DnsRecord {
-  client: string
-  domain: string
-  qtype: string
-  rcode: string
-  latency: string
-}
-
-const parseDnsRecord = (line: string): DnsRecord | null => {
-  // Unbound log-replies format:
-  // info: 127.0.0.1 example.com. A IN NOERROR 0.012345 1 70
-  const match = line.match(
-    / info: (\S+) (\S+) (A|AAAA|CNAME|HTTPS|SVCB|TXT|MX|NS|SOA|PTR|ANY) IN (\S+)(?: ([0-9.]+))?/
-  )
-  if (!match) return null
-  const latency = match[5] ? `${(Number(match[5]) * 1000).toFixed(1)}ms` : ''
-  return {
-    client: match[1],
-    domain: match[2].replace(/\.$/, ''),
-    qtype: match[3],
-    rcode: match[4],
-    latency
-  }
-}
-
 const DnsRecordCard: React.FC<Props> = (props) => {
   const { iconOnly, expanded } = props
   const { t } = useTranslation()
   const { appConfig } = useAppConfig()
   const { dnsRecordCardStatus = 'col-span-2', disableAnimations = false } = appConfig || {}
   const location = useLocation()
-  const match = location.pathname.includes('/unbound')
+  const match = location.pathname.includes('/dns-records')
   const [records, setRecords] = useState<DnsRecord[]>([])
   const [stats, setStats] = useState<Record<string, string>>({})
   const [rate, setRate] = useState(0)
@@ -82,11 +58,7 @@ const DnsRecordCard: React.FC<Props> = (props) => {
       try {
         const [lines, nextStats] = await Promise.all([getUnboundQueryLog(240), getUnboundStats()])
         if (!alive) return
-        const parsed = lines
-          .map(parseDnsRecord)
-          .filter((record): record is DnsRecord => record !== null)
-          .slice(-5)
-          .reverse()
+        const parsed = parseUnboundDnsRecords(lines).slice(-5).reverse()
         setRecords(parsed)
         setStats(nextStats)
         const queries = Number(nextStats['total.num.queries'] ?? 0)
@@ -156,7 +128,7 @@ const DnsRecordCard: React.FC<Props> = (props) => {
       <SiderItem
         className={dnsRecordCardStatus}
         title={t('sider.cards.dnsRecords')}
-        route="/unbound"
+        route="/dns-records"
         icon={<TbWorldWww className="text-[20px]" />}
         expanded={expanded}
       />
@@ -220,7 +192,9 @@ const DnsRecordCard: React.FC<Props> = (props) => {
               className={`min-w-0 text-right text-[10px] ${match ? 'text-primary-foreground/80' : 'opacity-60'}`}
             >
               <div className="truncate">
-                {latest ? `${latest.domain} · ${latest.qtype} · ${latest.latency}` : '暂无查询'}
+                {latest
+                  ? `${latest.domain} · ${latest.qtype} · ${latest.latencyMs !== null ? `${latest.latencyMs.toFixed(1)}ms` : ''}`
+                  : '暂无查询'}
               </div>
               <div>
                 总计 {totalQueries} · 命中 {cacheHits}

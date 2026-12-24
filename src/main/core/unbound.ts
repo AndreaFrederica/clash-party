@@ -21,8 +21,10 @@ import {
   normalizeUnboundConfig,
   type IUnboundConfig,
   type IUnboundStatus,
+  type UnboundDomainRule,
   type UnboundEndpoint,
-  type UnboundLocalData
+  type UnboundLocalData,
+  type UnboundResolvedRule
 } from '../../shared/unbound'
 
 const UNBOUND_HOST = '127.0.0.1'
@@ -139,6 +141,112 @@ async function resolveEndpoints(urls: string[]): Promise<UnboundEndpoint[]> {
     }
   }
   return endpoints
+}
+
+async function resolveDomainRules(
+  domainRules: UnboundDomainRule[]
+): Promise<{ rules: UnboundResolvedRule[]; errors: string[] }> {
+  const rules: UnboundResolvedRule[] = []
+  const errors: string[] = []
+  const dnsPromises = await import('node:dns/promises')
+  const lookupIPv4 = async (host: string): Promise<string[]> => {
+    if (isIP(host) === 6) return [host]
+    if (isIP(host) === 4) return [host]
+    try {
+      const entries = await dnsPromises.lookup(host, { family: 4, all: true })
+      return entries.map((entry) => entry.address).slice(0, 2)
+    } catch {
+      return []
+    }
+  }
+  for (const rule of domainRules) {
+    if (!rule.enabled) continue
+    const domain = rule.domain
+      .trim()
+      .toLowerCase()
+      .replace(/^(\+\.|\*\.)/, '')
+      .replace(/^\.+|\.+$/g, '')
+    if (!domain || domain.includes('*') || !/^[a-z0-9][a-z0-9._-]*$/.test(domain)) {
+      errors.push(`无效域名规则: ${rule.domain}`)
+      continue
+    }
+    const upstream = rule.upstream.trim()
+    try {
+      if (/^https:\/\//i.test(upstream)) {
+        const endpoints = await resolveEndpoints([upstream])
+        if (endpoints.length === 0) {
+          errors.push(`${domain} 的 DoH 上游不可用: ${upstream}`)
+          continue
+        }
+        rules.push({
+          domain,
+          mode: 'https',
+          path: endpoints[0].path,
+          forwardAddrs: endpoints.map((endpoint) => `${endpoint.ip}#${endpoint.authName}`)
+        })
+        continue
+      }
+      if (/^(tls|udp|tcp):\/\//i.test(upstream)) {
+        const url = new URL(upstream)
+        const mode = url.protocol.replace(':', '').toLowerCase() as 'tls' | 'udp' | 'tcp'
+        const host = url.hostname.replace(/^\[|\]$/g, '')
+        const port = url.port || (mode === 'tls' ? '853' : '53')
+        if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
+          errors.push(`${domain} 的端口无效: ${upstream}`)
+          continue
+        }
+        const ips = await lookupIPv4(host)
+        if (ips.length === 0) {
+          errors.push(`${domain} 的上游主机无法解析: ${upstream}`)
+          continue
+        }
+        if (mode === 'tls') {
+          const hashName = url.hash.replace(/^#/, '')
+          if (isIP(host)) {
+            const authName = hashName || DOH_AUTHNAME_BY_IP[host] || host
+            rules.push({
+              domain,
+              mode,
+              forwardAddrs: [`${host}@${port}#${authName}`]
+            })
+          } else {
+            const authName = hashName || host
+            rules.push({
+              domain,
+              mode,
+              forwardAddrs: ips.map((ip) => `${ip}@${port}#${authName}`)
+            })
+          }
+        } else {
+          rules.push({ domain, mode, forwardAddrs: ips.map((ip) => `${ip}@${port}`) })
+        }
+        continue
+      }
+      // Plain DNS: IP, IP@port or IP:port. A bare hostname uses UDP/53.
+      let host = upstream
+      let port = '53'
+      const colonPort = upstream.match(/^([^:#@]+)[:@](\d+)$/)
+      if (colonPort) {
+        host = colonPort[1]
+        port = colonPort[2]
+      }
+      if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
+        errors.push(`${domain} 的端口无效: ${upstream}`)
+        continue
+      }
+      const ips = await lookupIPv4(host)
+      if (ips.length === 0) {
+        errors.push(`${domain} 的上游 DNS 无效: ${upstream}`)
+        continue
+      }
+      rules.push({ domain, mode: 'udp', forwardAddrs: ips.map((ip) => `${ip}@${port}`) })
+    } catch (error) {
+      errors.push(
+        `${domain} 的上游 DNS 无效: ${upstream}: ${error instanceof Error ? error.message : String(error)}`
+      )
+    }
+  }
+  return { rules, errors }
 }
 
 async function resolveLocalData(
@@ -267,6 +375,11 @@ export async function applyUnboundToMihomoConfig(profile: IMihomoConfig): Promis
     ? rawDns['fake-ip-filter'].filter((v): v is string => typeof v === 'string')
     : []
   const realDomains = fakeIPMode ? await expandRealDomains(filterDomains) : filterDomains
+  const { rules: customRules, errors: ruleErrors } = await resolveDomainRules(config.domainRules)
+  if (ruleErrors.length > 0) {
+    lastError = ruleErrors.join('; ')
+    return false
+  }
   const generated = buildUnboundConfig({
     port: config.port,
     controlPort: config.controlPort,
@@ -279,9 +392,41 @@ export async function applyUnboundToMihomoConfig(profile: IMihomoConfig): Promis
     localData,
     caBundle: caBundle.replace(/\\/g, '/'),
     connectTimeoutMs: config.connectTimeoutMs,
-    idleTimeoutMs: config.idleTimeoutMs
+    idleTimeoutMs: config.idleTimeoutMs,
+    cacheMinTtl: config.cacheMinTtl,
+    cacheMaxTtl: Math.max(config.cacheMinTtl, config.cacheMaxTtl),
+    cacheNegativeTtl: config.cacheNegativeTtl,
+    msgCacheSizeMb: config.msgCacheSizeMb,
+    rrsetCacheSizeMb: config.rrsetCacheSizeMb,
+    prefetch: config.prefetch,
+    verbosity: config.verbosity,
+    customRules,
+    nativeConfig: config.nativeConfig
   })
   await fsp.mkdir(unboundDir(), { recursive: true })
+  const checkconf = path.join(path.dirname(binaryPath), 'unbound-checkconf.exe')
+  if (existsSync(checkconf)) {
+    const candidatePath = `${generatedConfigPath()}.candidate`
+    await fsp.writeFile(candidatePath, generated, 'utf8')
+    try {
+      await execFileAsync(checkconf, [candidatePath], {
+        timeout: 5000,
+        windowsHide: true,
+        env: {
+          ...process.env,
+          PATH: `${path.dirname(binaryPath)};${process.env.PATH ?? ''}`
+        }
+      })
+    } catch (error) {
+      const failure = error as { stderr?: string; message?: string }
+      const raw = (failure.stderr || failure.message || String(error)).trim()
+      lastError = `Unbound 配置校验失败: ${raw.split(/\r?\n/).slice(-5).join(' ')}`
+      await fsp.rm(candidatePath, { force: true }).catch(() => {})
+      return false
+    }
+    await fsp.rm(candidatePath, { force: true }).catch(() => {})
+    lastError = null
+  }
   await fsp.writeFile(generatedConfigPath(), generated, 'utf8')
   lastGenerated = generated
   lastConfigPath = generatedConfigPath()

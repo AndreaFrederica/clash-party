@@ -49,3 +49,14 @@ under `resources/unbound`.
 The Unbound settings page exposes this as the "真实 IP 模式" switch. Monitor
 snapshots use `/connections` (one-shot JSON); `/memory` is a streaming endpoint
 on this Mihomo build and must not be awaited before returning the snapshot.
+
+## Native settings and domain-specific upstreams
+
+The Unbound page exposes cache sizing/TTLs, negative-cache TTL, prefetch,
+verbosity, ordered domain-to-upstream rules, and a raw native `unbound.conf`
+appendix. Domain rules emit more specific forward zones for plain UDP/TCP,
+TLS, or native DoH upstreams. Native config is appended verbatim and must use
+full Unbound clauses (for example `server:` or `forward-zone:`); generated
+configs are checked with `unbound-checkconf.exe` before replacing the active
+file. Verified all three upstream modes plus a native `local-zone`/`local-data`
+override through the real Unbound sidecar.

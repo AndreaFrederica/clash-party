@@ -153,6 +153,16 @@ const Unbound: React.FC = () => {
       })
     })
 
+  const updateDomainRule = (
+    id: string,
+    patch: Partial<IUnboundConfig['domainRules'][number]>
+  ): void => {
+    setConfig({
+      ...config,
+      domainRules: config.domainRules.map((rule) => (rule.id === id ? { ...rule, ...patch } : rule))
+    })
+  }
+
   return (
     <BasePage title="Unbound DNS">
       <SettingCard title="Windows 原生 DoH 解析进程">
@@ -244,6 +254,172 @@ const Unbound: React.FC = () => {
           >
             重启
           </Button>
+        </div>
+        {message && <div className="mt-2 text-sm text-default-600">{message}</div>}
+      </SettingCard>
+
+      <SettingCard title="Unbound 缓存、原生规则与域名分流">
+        <SettingItem title="消息缓存大小（msg-cache-size，MB）" divider>
+          <Input
+            className="w-32"
+            size="sm"
+            type="number"
+            value={String(config.msgCacheSizeMb)}
+            onValueChange={(value) => setConfig({ ...config, msgCacheSizeMb: Number(value) || 64 })}
+          />
+        </SettingItem>
+        <SettingItem title="RRset 缓存大小（rrset-cache-size，MB）" divider>
+          <Input
+            className="w-32"
+            size="sm"
+            type="number"
+            value={String(config.rrsetCacheSizeMb)}
+            onValueChange={(value) =>
+              setConfig({ ...config, rrsetCacheSizeMb: Number(value) || 64 })
+            }
+          />
+        </SettingItem>
+        <SettingItem title="最小缓存 TTL（cache-min-ttl，秒）" divider>
+          <Input
+            className="w-32"
+            size="sm"
+            type="number"
+            value={String(config.cacheMinTtl)}
+            onValueChange={(value) => setConfig({ ...config, cacheMinTtl: Number(value) || 0 })}
+          />
+        </SettingItem>
+        <SettingItem title="最大缓存 TTL（cache-max-ttl，秒）" divider>
+          <Input
+            className="w-32"
+            size="sm"
+            type="number"
+            value={String(config.cacheMaxTtl)}
+            onValueChange={(value) => setConfig({ ...config, cacheMaxTtl: Number(value) || 86400 })}
+          />
+        </SettingItem>
+        <SettingItem title="否定缓存最大 TTL（cache-max-negative-ttl，秒）" divider>
+          <Input
+            className="w-32"
+            size="sm"
+            type="number"
+            value={String(config.cacheNegativeTtl)}
+            onValueChange={(value) =>
+              setConfig({ ...config, cacheNegativeTtl: Number(value) || 0 })
+            }
+          />
+        </SettingItem>
+        <SettingItem title="预取热门记录（prefetch）" divider>
+          <Switch
+            size="sm"
+            isSelected={config.prefetch}
+            onValueChange={(prefetch) => setConfig({ ...config, prefetch })}
+          />
+        </SettingItem>
+        <SettingItem title="Unbound 日志级别（verbosity，0–5）" divider>
+          <Input
+            className="w-32"
+            size="sm"
+            type="number"
+            value={String(config.verbosity)}
+            onValueChange={(value) => setConfig({ ...config, verbosity: Number(value) || 0 })}
+          />
+        </SettingItem>
+        <SettingItem
+          title="域名 → 上游 DNS 规则（按最长后缀匹配，优先于自动生成的 Fake-IP / DoH 路由）"
+          divider
+        >
+          <div className="w-full space-y-2">
+            {config.domainRules.length === 0 && (
+              <div className="text-xs opacity-60">
+                暂无自定义规则。例如 google.com → https://dns.google/dns-query。
+              </div>
+            )}
+            {config.domainRules.map((rule) => (
+              <div key={rule.id} className="flex flex-wrap items-center gap-1.5">
+                <Switch
+                  size="sm"
+                  aria-label="启用规则"
+                  isSelected={rule.enabled}
+                  onValueChange={(enabled) => updateDomainRule(rule.id, { enabled })}
+                />
+                <Input
+                  className="min-w-40 flex-1"
+                  size="sm"
+                  placeholder="example.com"
+                  value={rule.domain}
+                  onValueChange={(domain) => updateDomainRule(rule.id, { domain })}
+                />
+                <span className="opacity-60">→</span>
+                <Input
+                  className="min-w-56 flex-[2]"
+                  size="sm"
+                  placeholder="223.5.5.5 或 https://dns.alidns.com/dns-query"
+                  value={rule.upstream}
+                  onValueChange={(upstream) => updateDomainRule(rule.id, { upstream })}
+                />
+                <Button
+                  size="sm"
+                  variant="flat"
+                  color="danger"
+                  onPress={() =>
+                    setConfig({
+                      ...config,
+                      domainRules: config.domainRules.filter((item) => item.id !== rule.id)
+                    })
+                  }
+                >
+                  删除
+                </Button>
+              </div>
+            ))}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant="flat"
+                color="primary"
+                onPress={() =>
+                  setConfig({
+                    ...config,
+                    domainRules: [
+                      ...config.domainRules,
+                      {
+                        id: `rule-${Date.now()}-${config.domainRules.length}`,
+                        domain: '',
+                        upstream: '',
+                        enabled: true
+                      }
+                    ]
+                  })
+                }
+              >
+                + 添加域名规则
+              </Button>
+              <span className="text-xs opacity-60">
+                支持 223.5.5.5、223.5.5.5@5353、udp://、tcp://、tls://主机#验证名、https://DoH地址
+              </span>
+            </div>
+          </div>
+        </SettingItem>
+        <SettingItem
+          title="额外 Unbound 原生配置（原样追加到生成文件末尾；请写完整区块，如 server:、forward-zone:、auth-zone:；避免与自动生成区块重名）"
+          divider
+        >
+          <textarea
+            className="min-h-48 w-full rounded-medium border border-default-200 bg-default-100 p-2 font-mono text-sm outline-none"
+            spellCheck={false}
+            value={config.nativeConfig}
+            placeholder={
+              '# 示例：\nserver:\n  local-zone: "intranet.lan." static\n  local-data: "printer.intranet.lan. 60 IN A 192.168.1.20"'
+            }
+            onChange={(event) => setConfig({ ...config, nativeConfig: event.target.value })}
+          />
+        </SettingItem>
+        <Divider className="my-2" />
+        <div className="flex flex-wrap items-center gap-2">
+          <Button color="primary" isLoading={busy} onPress={() => void save()}>
+            保存并应用
+          </Button>
+          <span className="text-xs opacity-60">修改后需保存并重新加载核心生成配置。</span>
         </div>
         {message && <div className="mt-2 text-sm text-default-600">{message}</div>}
       </SettingCard>

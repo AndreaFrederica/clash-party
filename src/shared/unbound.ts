@@ -1,3 +1,11 @@
+export interface UnboundDomainRule {
+  id: string
+  domain: string
+  /** IP, IP@port, udp://, tcp://, tls:// or https:// URL. */
+  upstream: string
+  enabled: boolean
+}
+
 export interface IUnboundConfig {
   enabled: boolean
   dnsMode: 'fake-ip' | 'real-ip'
@@ -9,6 +17,15 @@ export interface IUnboundConfig {
   connectTimeoutMs: number
   idleTimeoutMs: number
   applyToMihomo: boolean
+  cacheMinTtl: number
+  cacheMaxTtl: number
+  cacheNegativeTtl: number
+  msgCacheSizeMb: number
+  rrsetCacheSizeMb: number
+  prefetch: boolean
+  verbosity: number
+  domainRules: UnboundDomainRule[]
+  nativeConfig: string
 }
 
 export interface IUnboundStatus {
@@ -32,12 +49,25 @@ export const DEFAULT_UNBOUND_CONFIG: IUnboundConfig = {
   upstreams: ['https://dns.alidns.com/dns-query', 'https://doh.pub/dns-query'],
   connectTimeoutMs: 5000,
   idleTimeoutMs: 30000,
-  applyToMihomo: true
+  applyToMihomo: true,
+  cacheMinTtl: 0,
+  cacheMaxTtl: 86400,
+  cacheNegativeTtl: 3600,
+  msgCacheSizeMb: 64,
+  rrsetCacheSizeMb: 64,
+  prefetch: false,
+  verbosity: 1,
+  domainRules: [],
+  nativeConfig: ''
 }
 
 export function normalizeUnboundConfig(raw: Partial<IUnboundConfig> | null): IUnboundConfig {
   const port = Number(raw?.port)
   const controlPort = Number(raw?.controlPort)
+  const numberInRange = (value: unknown, fallback: number, min: number, max: number): number => {
+    const number = Number(value)
+    return Number.isFinite(number) ? Math.min(max, Math.max(min, Math.floor(number))) : fallback
+  }
   return {
     enabled: raw?.enabled === true,
     dnsMode: raw?.dnsMode === 'real-ip' ? 'real-ip' : 'fake-ip',
@@ -65,7 +95,47 @@ export function normalizeUnboundConfig(raw: Partial<IUnboundConfig> | null): IUn
       Number.isFinite(raw?.idleTimeoutMs) && Number(raw?.idleTimeoutMs) >= 1000
         ? Number(raw?.idleTimeoutMs)
         : DEFAULT_UNBOUND_CONFIG.idleTimeoutMs,
-    applyToMihomo: raw?.applyToMihomo !== false
+    applyToMihomo: raw?.applyToMihomo !== false,
+    cacheMinTtl: numberInRange(raw?.cacheMinTtl, DEFAULT_UNBOUND_CONFIG.cacheMinTtl, 0, 31536000),
+    cacheMaxTtl: numberInRange(raw?.cacheMaxTtl, DEFAULT_UNBOUND_CONFIG.cacheMaxTtl, 0, 31536000),
+    cacheNegativeTtl: numberInRange(
+      raw?.cacheNegativeTtl,
+      DEFAULT_UNBOUND_CONFIG.cacheNegativeTtl,
+      0,
+      31536000
+    ),
+    msgCacheSizeMb: numberInRange(
+      raw?.msgCacheSizeMb,
+      DEFAULT_UNBOUND_CONFIG.msgCacheSizeMb,
+      1,
+      4096
+    ),
+    rrsetCacheSizeMb: numberInRange(
+      raw?.rrsetCacheSizeMb,
+      DEFAULT_UNBOUND_CONFIG.rrsetCacheSizeMb,
+      1,
+      4096
+    ),
+    prefetch: raw?.prefetch === true,
+    verbosity: numberInRange(raw?.verbosity, DEFAULT_UNBOUND_CONFIG.verbosity, 0, 5),
+    domainRules: Array.isArray(raw?.domainRules)
+      ? raw.domainRules
+          .filter(
+            (rule): rule is UnboundDomainRule =>
+              !!rule &&
+              typeof rule === 'object' &&
+              typeof rule.domain === 'string' &&
+              typeof rule.upstream === 'string'
+          )
+          .map((rule, index) => ({
+            id: typeof rule.id === 'string' && rule.id ? rule.id : `rule-${index + 1}`,
+            domain: rule.domain.trim(),
+            upstream: rule.upstream.trim(),
+            enabled: rule.enabled !== false
+          }))
+          .filter((rule) => rule.domain && rule.upstream)
+      : [],
+    nativeConfig: typeof raw?.nativeConfig === 'string' ? raw.nativeConfig : ''
   }
 }
 
@@ -95,6 +165,13 @@ export interface UnboundLocalData {
   value: string
 }
 
+export interface UnboundResolvedRule {
+  domain: string
+  mode: 'udp' | 'tcp' | 'tls' | 'https'
+  forwardAddrs: string[]
+  path?: string
+}
+
 export interface UnboundConfigInput {
   port: number
   controlPort?: number
@@ -110,6 +187,15 @@ export interface UnboundConfigInput {
   caBundle: string
   connectTimeoutMs: number
   idleTimeoutMs: number
+  cacheMinTtl?: number
+  cacheMaxTtl?: number
+  cacheNegativeTtl?: number
+  msgCacheSizeMb?: number
+  rrsetCacheSizeMb?: number
+  prefetch?: boolean
+  verbosity?: number
+  customRules?: UnboundResolvedRule[]
+  nativeConfig?: string
 }
 
 /** Quote a scalar for the Unbound configuration parser. */
@@ -134,11 +220,21 @@ export function buildUnboundConfig(input: UnboundConfigInput): string {
     '  pidfile: ""',
     '  logfile: ""',
     '  use-syslog: no',
-    '  verbosity: 1',
+    `  verbosity: ${input.verbosity ?? 1}`,
     '  access-control: 127.0.0.0/8 allow',
     `  tls-cert-bundle: ${unboundQuote(input.caBundle)}`,
     `  https-upstream-connect-timeout: ${input.connectTimeoutMs}`,
-    `  https-upstream-idle-timeout: ${input.idleTimeoutMs}`
+    `  https-upstream-idle-timeout: ${input.idleTimeoutMs}`,
+    ...(input.cacheMinTtl !== undefined ? [`  cache-min-ttl: ${input.cacheMinTtl}`] : []),
+    ...(input.cacheMaxTtl !== undefined ? [`  cache-max-ttl: ${input.cacheMaxTtl}`] : []),
+    ...(input.cacheNegativeTtl !== undefined
+      ? [`  cache-max-negative-ttl: ${input.cacheNegativeTtl}`]
+      : []),
+    ...(input.msgCacheSizeMb !== undefined ? [`  msg-cache-size: ${input.msgCacheSizeMb}m`] : []),
+    ...(input.rrsetCacheSizeMb !== undefined
+      ? [`  rrset-cache-size: ${input.rrsetCacheSizeMb}m`]
+      : []),
+    ...(input.prefetch !== undefined ? [`  prefetch: ${input.prefetch ? 'yes' : 'no'}`] : [])
   ]
   if (input.fakeIPUpstream) lines.push('  do-not-query-localhost: no')
   for (const ns of input.bootstrapNameservers) {
@@ -158,6 +254,21 @@ export function buildUnboundConfig(input: UnboundConfigInput): string {
   const endpoints = input.endpoints.filter(
     (e) => e.ip && e.authName && /^\/(?!\/)[^\s]*$/.test(e.path)
   )
+  const customRules: UnboundResolvedRule[] = []
+  const customDomains = new Set<string>()
+  for (const rule of input.customRules ?? []) {
+    const domain = rule.domain
+      .trim()
+      .toLowerCase()
+      .replace(/^(\+\.|\*\.)/, '')
+      .replace(/^\.+|\.+$/g, '')
+    if (!domain || domain.includes('*') || domain.includes('/') || domain === '.') continue
+    if (!/^[a-z0-9][a-z0-9._-]*$/.test(domain) || customDomains.has(domain)) continue
+    if (!rule.forwardAddrs.some((address) => /^[0-9a-fA-F:.]+(@\d+)?(#\S+)?$/.test(address)))
+      continue
+    customDomains.add(domain)
+    customRules.push({ ...rule, domain })
+  }
   if (input.fakeIPUpstream) {
     // Ordinary client DNS is answered by Mihomo's existing Fake-IP DNS
     // middleware. Unbound is the client-facing DNS front-end and decides
@@ -172,6 +283,7 @@ export function buildUnboundConfig(input: UnboundConfigInput): string {
           .replace(/^(\+\.|\*\.)/, '')
           .replace(/\.$/, '')
         if (!domain || domain.includes('*') || domain.includes('/')) continue
+        if (customDomains.has(domain)) continue
         if (!/^[a-z0-9][a-z0-9._-]*$/.test(domain) || seen.has(domain)) continue
         seen.add(domain)
         const path = endpoints[0].path
@@ -198,6 +310,18 @@ export function buildUnboundConfig(input: UnboundConfigInput): string {
       lines.push(`  forward-addr: ${ep.ip}#${ep.authName}`)
     }
   }
+  for (const rule of customRules) {
+    lines.push('', 'forward-zone:', `  name: ${unboundQuote(`${rule.domain}.`)}`)
+    if (rule.mode === 'tcp') lines.push('  forward-tcp-upstream: yes')
+    if (rule.mode === 'tls') lines.push('  forward-tls-upstream: yes')
+    if (rule.mode === 'https') {
+      lines.push(
+        '  forward-https-upstream: yes',
+        `  forward-https-path: ${unboundQuote(rule.path || '/dns-query')}`
+      )
+    }
+    for (const address of rule.forwardAddrs) lines.push(`  forward-addr: ${address}`)
+  }
   if (input.controlPort) {
     lines.push(
       '',
@@ -206,6 +330,13 @@ export function buildUnboundConfig(input: UnboundConfigInput): string {
       '  control-interface: 127.0.0.1',
       `  control-port: ${input.controlPort}`,
       '  control-use-cert: no'
+    )
+  }
+  if (input.nativeConfig?.trim()) {
+    lines.push(
+      '',
+      '# --- User supplied native Unbound configuration ---',
+      input.nativeConfig.trimEnd()
     )
   }
   return `${lines.join('\n')}\n`

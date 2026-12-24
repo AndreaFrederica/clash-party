@@ -49,4 +49,56 @@ describe('Unbound config generation', () => {
     })
     expect(urls).toEqual(['https://dns.alidns.com/dns-query', 'https://doh.pub/dns-query'])
   })
+
+  it('emits cache tuning, domain-specific upstreams and user native config', () => {
+    const text = buildUnboundConfig({
+      port: 15353,
+      path: '/dns-query',
+      endpoints: [{ ip: '223.5.5.5', authName: 'dns.alidns.com', path: '/dns-query' }],
+      bootstrapNameservers: [],
+      localData: [],
+      caBundle: 'C:/Party/ca.crt',
+      connectTimeoutMs: 5000,
+      idleTimeoutMs: 30000,
+      fakeIPUpstream: '127.0.0.1@7874',
+      realDomains: ['time.apple.com', 'office.example.com'],
+      cacheMinTtl: 10,
+      cacheMaxTtl: 3600,
+      cacheNegativeTtl: 300,
+      msgCacheSizeMb: 128,
+      rrsetCacheSizeMb: 256,
+      prefetch: true,
+      verbosity: 2,
+      customRules: [
+        { domain: 'office.example.com', mode: 'udp', forwardAddrs: ['10.0.0.53@5353'] },
+        {
+          domain: 'google.com',
+          mode: 'https',
+          path: '/dns-query',
+          forwardAddrs: ['8.8.8.8#dns.google']
+        },
+        {
+          domain: 'cloudflare.com',
+          mode: 'tls',
+          forwardAddrs: ['1.1.1.1@853#cloudflare-dns.com']
+        }
+      ],
+      nativeConfig:
+        'server:\n  local-zone: "intranet.lan." static\n  local-data: "printer.intranet.lan. 60 IN A 192.168.1.20"'
+    })
+    expect(text).toContain('cache-min-ttl: 10')
+    expect(text).toContain('cache-max-ttl: 3600')
+    expect(text).toContain('cache-max-negative-ttl: 300')
+    expect(text).toContain('msg-cache-size: 128m')
+    expect(text).toContain('rrset-cache-size: 256m')
+    expect(text).toContain('prefetch: yes')
+    expect(text).toContain('verbosity: 2')
+    expect(text.match(/name: "office\.example\.com\."/g)).toHaveLength(1)
+    expect(text).toContain('forward-addr: 10.0.0.53@5353')
+    expect(text).toContain('name: "google.com."\n  forward-https-upstream: yes')
+    expect(text).toContain('forward-addr: 8.8.8.8#dns.google')
+    expect(text).toContain('name: "cloudflare.com."\n  forward-tls-upstream: yes')
+    expect(text).toContain('forward-addr: 1.1.1.1@853#cloudflare-dns.com')
+    expect(text).toContain('local-zone: "intranet.lan." static')
+  })
 })

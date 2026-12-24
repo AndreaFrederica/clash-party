@@ -98,6 +98,8 @@ const validInvokeChannels = [
   'getUnboundConfig',
   'getUnboundStatus',
   'getUnboundGeneratedConfig',
+  'getUnboundStats',
+  'getUnboundQueryLog',
   'patchUnboundConfig',
   'startUnbound',
   'stopUnbound',

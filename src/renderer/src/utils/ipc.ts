@@ -185,6 +185,8 @@ interface IpcApi {
   getUnboundConfig: () => Promise<IUnboundConfig>
   getUnboundStatus: () => Promise<IUnboundStatus>
   getUnboundGeneratedConfig: () => Promise<string>
+  getUnboundStats: () => Promise<Record<string, string>>
+  getUnboundQueryLog: (limit?: number) => Promise<string[]>
   patchUnboundConfig: (patch: Partial<IUnboundConfig>) => Promise<IUnboundConfig>
   startUnbound: () => Promise<void>
   stopUnbound: () => Promise<void>
@@ -400,6 +402,8 @@ export const {
   getUnboundConfig,
   getUnboundStatus,
   getUnboundGeneratedConfig,
+  getUnboundStats,
+  getUnboundQueryLog,
   patchUnboundConfig,
   startUnbound,
   stopUnbound,

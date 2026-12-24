@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'child_process'
+import { execFile, spawn, type ChildProcess } from 'child_process'
 import {
   existsSync,
   readFileSync,
@@ -9,6 +9,7 @@ import {
 } from 'fs'
 import { isIP } from 'net'
 import path from 'path'
+import { promisify } from 'util'
 import { app } from 'electron'
 import { dataDir, resourcesDir } from '../utils/dirs'
 import {
@@ -217,6 +218,8 @@ export async function applyUnboundToMihomoConfig(profile: IMihomoConfig): Promis
   const localData = await resolveLocalData(profile.hosts)
   const generated = buildUnboundConfig({
     port: config.port,
+    controlPort: config.controlPort,
+    logQueries: config.logQueries,
     path: config.forwardHttpsPath,
     endpoints,
     bootstrapNameservers: [],
@@ -381,4 +384,55 @@ export async function getUnboundGeneratedConfig(): Promise<string> {
   } catch {
     return ''
   }
+}
+
+const execFileAsync = promisify(execFile)
+
+/** Query Unbound's built-in local control interface for live counters. */
+export async function getUnboundStats(): Promise<Record<string, string>> {
+  const config = await getUnboundConfig()
+  const binaryPath = resolveUnboundBinary()
+  if (!binaryPath) return {}
+  const control = path.join(path.dirname(binaryPath), 'unbound-control.exe')
+  if (!existsSync(control)) return {}
+  try {
+    const { stdout } = await execFileAsync(
+      control,
+      ['-c', lastConfigPath, '-s', `${UNBOUND_HOST}@${config.controlPort}`, 'stats_noreset'],
+      {
+        timeout: 4000,
+        windowsHide: true,
+        env: {
+          ...process.env,
+          PATH: `${path.dirname(binaryPath)};${process.env.PATH ?? ''}`
+        }
+      }
+    )
+    const stats: Record<string, string> = {}
+    for (const line of stdout.split(/\r?\n/)) {
+      const index = line.indexOf('=')
+      if (index > 0) stats[line.slice(0, index)] = line.slice(index + 1).trim()
+    }
+    return stats
+  } catch {
+    return {}
+  }
+}
+
+/** Tail structured Unbound query/reply lines captured from its stderr log. */
+export async function getUnboundQueryLog(limit = 200): Promise<string[]> {
+  let text = ''
+  try {
+    text = readFileSync(logPath(), 'utf8').slice(-500000)
+  } catch {
+    return []
+  }
+  return text
+    .split(/\r?\n/)
+    .filter(
+      (line) =>
+        /query:|reply:/.test(line) ||
+        / info: \S+ \S+\. (A|AAAA|CNAME|HTTPS|SVCB|TXT|MX|NS|SOA|PTR) IN /.test(line)
+    )
+    .slice(-Math.max(1, Math.min(limit, 1000)))
 }

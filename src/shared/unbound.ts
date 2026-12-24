@@ -1,6 +1,8 @@
 export interface IUnboundConfig {
   enabled: boolean
   port: number
+  controlPort: number
+  logQueries: boolean
   forwardHttpsPath: string
   upstreams: string[]
   connectTimeoutMs: number
@@ -22,6 +24,8 @@ export interface IUnboundStatus {
 export const DEFAULT_UNBOUND_CONFIG: IUnboundConfig = {
   enabled: false,
   port: 15353,
+  controlPort: 15454,
+  logQueries: true,
   forwardHttpsPath: '/dns-query',
   upstreams: ['https://dns.alidns.com/dns-query', 'https://doh.pub/dns-query'],
   connectTimeoutMs: 5000,
@@ -31,10 +35,16 @@ export const DEFAULT_UNBOUND_CONFIG: IUnboundConfig = {
 
 export function normalizeUnboundConfig(raw: Partial<IUnboundConfig> | null): IUnboundConfig {
   const port = Number(raw?.port)
+  const controlPort = Number(raw?.controlPort)
   return {
     enabled: raw?.enabled === true,
     port:
       Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : DEFAULT_UNBOUND_CONFIG.port,
+    controlPort:
+      Number.isInteger(controlPort) && controlPort >= 1024 && controlPort <= 65535
+        ? controlPort
+        : DEFAULT_UNBOUND_CONFIG.controlPort,
+    logQueries: raw?.logQueries !== false,
     forwardHttpsPath:
       typeof raw?.forwardHttpsPath === 'string' && /^\/[^\s]*$/.test(raw.forwardHttpsPath)
         ? raw.forwardHttpsPath
@@ -84,6 +94,8 @@ export interface UnboundLocalData {
 
 export interface UnboundConfigInput {
   port: number
+  controlPort?: number
+  logQueries?: boolean
   path: string
   endpoints: UnboundEndpoint[]
   bootstrapNameservers: string[]
@@ -108,6 +120,7 @@ export function buildUnboundConfig(input: UnboundConfigInput): string {
     'server:',
     '  interface: 127.0.0.1',
     `  port: ${input.port}`,
+    ...(input.logQueries !== false ? ['  log-queries: yes', '  log-replies: yes'] : []),
     '  do-daemonize: no',
     '  username: ""',
     '  chroot: ""',
@@ -149,6 +162,16 @@ export function buildUnboundConfig(input: UnboundConfigInput): string {
     for (const ep of endpoints) {
       lines.push(`  forward-addr: ${ep.ip}#${ep.authName}`)
     }
+  }
+  if (input.controlPort) {
+    lines.push(
+      '',
+      'remote-control:',
+      '  control-enable: yes',
+      '  control-interface: 127.0.0.1',
+      `  control-port: ${input.controlPort}`,
+      '  control-use-cert: no'
+    )
   }
   return `${lines.join('\n')}\n`
 }

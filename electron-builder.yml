@@ -24,6 +24,7 @@ extraResources:
     to: 'unbound'
     filter:
       - 'unbound.exe'
+      - 'unbound-control.exe'
       - '*.dll'
       - 'ca-bundle.crt'
       - 'README.md'

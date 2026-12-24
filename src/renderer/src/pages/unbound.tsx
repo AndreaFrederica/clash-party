@@ -6,6 +6,8 @@ import React, { useCallback, useEffect, useState } from 'react'
 import {
   getUnboundConfig,
   getUnboundGeneratedConfig,
+  getUnboundQueryLog,
+  getUnboundStats,
   getUnboundStatus,
   patchUnboundConfig,
   restartUnbound,
@@ -18,18 +20,24 @@ const Unbound: React.FC = () => {
   const [config, setConfig] = useState<IUnboundConfig | null>(null)
   const [status, setStatus] = useState<IUnboundStatus | null>(null)
   const [generated, setGenerated] = useState('')
+  const [stats, setStats] = useState<Record<string, string>>({})
+  const [queryLog, setQueryLog] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
 
   const refresh = useCallback(async (): Promise<void> => {
-    const [nextConfig, nextStatus, nextGenerated] = await Promise.all([
+    const [nextConfig, nextStatus, nextGenerated, nextStats, nextQueryLog] = await Promise.all([
       getUnboundConfig(),
       getUnboundStatus(),
-      getUnboundGeneratedConfig()
+      getUnboundGeneratedConfig(),
+      getUnboundStats(),
+      getUnboundQueryLog(200)
     ])
     setConfig(nextConfig)
     setStatus(nextStatus)
     setGenerated(nextGenerated)
+    setStats(nextStats)
+    setQueryLog(nextQueryLog)
   }, [])
 
   useEffect(() => {
@@ -102,6 +110,15 @@ const Unbound: React.FC = () => {
             onValueChange={(value) => setConfig({ ...config, port: Number(value) || 15353 })}
           />
         </SettingItem>
+        <SettingItem title="Unbound 本地控制端口（127.0.0.1，用于 stats 与日志接口）" divider>
+          <Input
+            size="sm"
+            className="w-32"
+            type="number"
+            value={String(config.controlPort)}
+            onValueChange={(value) => setConfig({ ...config, controlPort: Number(value) || 15454 })}
+          />
+        </SettingItem>
         <SettingItem title="DoH 路径" divider>
           <Input
             size="sm"
@@ -169,6 +186,36 @@ const Unbound: React.FC = () => {
         )}
         {status?.logTail && (
           <pre className="max-h-48 overflow-auto whitespace-pre-wrap text-xs">{status.logTail}</pre>
+        )}
+      </SettingCard>
+
+      <SettingCard title="DNS 统计接口（unbound-control stats_noreset）">
+        {Object.keys(stats).length === 0 ? (
+          <div className="text-sm opacity-70">
+            暂无统计数据。请确认 Unbound 正在运行，且资源目录包含 unbound-control.exe。
+          </div>
+        ) : (
+          <div className="grid max-h-72 grid-cols-1 gap-1 overflow-auto text-xs md:grid-cols-2">
+            {Object.entries(stats).map(([key, value]) => (
+              <div
+                key={key}
+                className="flex justify-between gap-3 rounded bg-default-100 px-2 py-1"
+              >
+                <span className="opacity-70">{key}</span>
+                <span className="font-mono">{value}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </SettingCard>
+
+      <SettingCard title={`实时 DNS 查询日志（最近 ${queryLog.length} 条）`}>
+        {queryLog.length === 0 ? (
+          <div className="text-sm opacity-70">暂无 query/reply 日志。</div>
+        ) : (
+          <pre className="max-h-80 overflow-auto whitespace-pre-wrap text-xs">
+            {queryLog.join('\n')}
+          </pre>
         )}
       </SettingCard>
 

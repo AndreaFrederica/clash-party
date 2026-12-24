@@ -105,6 +105,8 @@ import { getSmartModelStatus, downloadSmartModel } from '../core/smartModel'
 import {
   getUnboundConfig,
   getUnboundGeneratedConfig,
+  getUnboundQueryLog,
+  getUnboundStats,
   getUnboundStatus,
   patchUnboundConfig as writeUnboundConfig,
   restartUnbound,
@@ -379,6 +381,8 @@ const asyncHandlers: Record<string, AsyncFn> = {
   getUnboundConfig,
   getUnboundStatus,
   getUnboundGeneratedConfig,
+  getUnboundStats,
+  getUnboundQueryLog,
   patchUnboundConfig: async (patch: Partial<IUnboundConfig>) => {
     const result = await writeUnboundConfig(patch)
     await restartCore()

@@ -4,6 +4,7 @@ import { readFile } from 'fs/promises'
 import { app, ipcMain } from 'electron'
 import i18next from 'i18next'
 import type { McpAgent } from '../../shared/mcp-agents'
+import type { IUnboundConfig } from '../../shared/unbound'
 import {
   mihomoChangeProxy,
   mihomoCloseAllConnections,
@@ -101,6 +102,15 @@ import {
 import { getRuntimeConfig, getRuntimeConfigStr } from '../core/factory'
 import { setControlDns, takeDnsOverrideAutoDisabledNotice } from '../core/dnsOverrideGuard'
 import { getSmartModelStatus, downloadSmartModel } from '../core/smartModel'
+import {
+  getUnboundConfig,
+  getUnboundGeneratedConfig,
+  getUnboundStatus,
+  patchUnboundConfig as writeUnboundConfig,
+  restartUnbound,
+  startUnbound,
+  stopUnbound
+} from '../core/unbound'
 import {
   listWebdavBackups,
   webdavBackup,
@@ -366,6 +376,17 @@ const asyncHandlers: Record<string, AsyncFn> = {
   readTextFile,
   // Core
   restartCore,
+  getUnboundConfig,
+  getUnboundStatus,
+  getUnboundGeneratedConfig,
+  patchUnboundConfig: async (patch: Partial<IUnboundConfig>) => {
+    const result = await writeUnboundConfig(patch)
+    await restartCore()
+    return result
+  },
+  startUnbound,
+  stopUnbound,
+  restartUnbound,
   getSmartModelStatus,
   downloadSmartModel,
   mihomoHotReloadConfig,

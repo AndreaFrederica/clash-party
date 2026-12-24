@@ -9,6 +9,7 @@ import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { mihomoHotReloadConfig } from '@renderer/utils/ipc'
 import React, { Key, ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useNavigate } from 'react-router-dom'
 import {
   DEFAULT_CONTROL_DNS,
   DEFAULT_MIHOMO_DNS_CONFIG,
@@ -17,6 +18,7 @@ import {
 
 const DNS: React.FC = () => {
   const { t } = useTranslation()
+  const navigate = useNavigate()
   const { controledMihomoConfig, patchControledMihomoConfig } = useControledMihomoConfig()
   const { appConfig, patchAppConfig } = useAppConfig()
   const {
@@ -226,6 +228,11 @@ const DNS: React.FC = () => {
         )
       }
     >
+      <div className="flex justify-end">
+        <Button size="sm" variant="flat" onPress={() => navigate('/unbound')}>
+          Unbound DNS 设置
+        </Button>
+      </div>
       <SettingCard>
         <SettingItem title={t('dns.enable')} divider>
           <Switch

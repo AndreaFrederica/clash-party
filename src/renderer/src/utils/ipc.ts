@@ -1,5 +1,6 @@
 import { TitleBarOverlayOptions } from 'electron'
 import type { McpAgent, McpAgentImportResult } from '../../../shared/mcp-agents'
+import type { IUnboundConfig, IUnboundStatus } from '../../../shared/unbound'
 import type {
   TrafficUsageAggregate,
   TrafficUsageBreakdownQuery,
@@ -181,6 +182,13 @@ interface IpcApi {
   openFile: (type: 'profile' | 'override', id: string, ext?: 'yaml' | 'js') => Promise<void>
   // Core
   restartCore: () => Promise<void>
+  getUnboundConfig: () => Promise<IUnboundConfig>
+  getUnboundStatus: () => Promise<IUnboundStatus>
+  getUnboundGeneratedConfig: () => Promise<string>
+  patchUnboundConfig: (patch: Partial<IUnboundConfig>) => Promise<IUnboundConfig>
+  startUnbound: () => Promise<void>
+  stopUnbound: () => Promise<void>
+  restartUnbound: () => Promise<void>
   getSmartModelStatus: () => Promise<ISmartModelStatus>
   downloadSmartModel: (variant: SmartModelVariant) => Promise<ISmartModelStatus>
   mihomoHotReloadConfig: () => Promise<void>
@@ -389,6 +397,13 @@ export const {
   openFile,
   // Core
   restartCore,
+  getUnboundConfig,
+  getUnboundStatus,
+  getUnboundGeneratedConfig,
+  patchUnboundConfig,
+  startUnbound,
+  stopUnbound,
+  restartUnbound,
   getSmartModelStatus,
   downloadSmartModel,
   mihomoHotReloadConfig,

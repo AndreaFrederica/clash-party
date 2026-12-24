@@ -1,0 +1,384 @@
+import { spawn, type ChildProcess } from 'child_process'
+import {
+  existsSync,
+  readFileSync,
+  appendFileSync,
+  mkdirSync,
+  writeFileSync,
+  promises as fsp
+} from 'fs'
+import { isIP } from 'net'
+import path from 'path'
+import { app } from 'electron'
+import { dataDir, resourcesDir } from '../utils/dirs'
+import {
+  buildUnboundConfig,
+  collectDohUpstreams,
+  DEFAULT_UNBOUND_CONFIG,
+  DOH_AUTHNAME_BY_IP,
+  normalizeUnboundConfig,
+  type IUnboundConfig,
+  type IUnboundStatus,
+  type UnboundEndpoint,
+  type UnboundLocalData
+} from '../../shared/unbound'
+
+const UNBOUND_HOST = '127.0.0.1'
+const unboundDir = (): string => path.join(dataDir(), 'unbound')
+const configJsonPath = (): string => path.join(unboundDir(), 'config.json')
+const generatedConfigPath = (): string => path.join(unboundDir(), 'unbound.conf')
+const logPath = (): string => path.join(unboundDir(), 'unbound.log')
+
+let child: ChildProcess | null = null
+let lastError: string | null = null
+let lastGenerated = ''
+let lastConfigPath = generatedConfigPath()
+let lastBinaryPath: string | null = null
+let startPromise: Promise<void> | null = null
+
+export async function getUnboundConfig(): Promise<IUnboundConfig> {
+  try {
+    const parsed = JSON.parse(
+      await fsp.readFile(configJsonPath(), 'utf8')
+    ) as Partial<IUnboundConfig>
+    return normalizeUnboundConfig(parsed)
+  } catch {
+    return normalizeUnboundConfig(DEFAULT_UNBOUND_CONFIG)
+  }
+}
+
+export async function patchUnboundConfig(patch: Partial<IUnboundConfig>): Promise<IUnboundConfig> {
+  const next = normalizeUnboundConfig({ ...(await getUnboundConfig()), ...patch })
+  await fsp.mkdir(unboundDir(), { recursive: true })
+  await fsp.writeFile(configJsonPath(), `${JSON.stringify(next, null, 2)}\n`, 'utf8')
+  return next
+}
+
+export function resolveUnboundBinary(): string | null {
+  const candidates = [
+    process.env.CLASH_PARTY_UNBOUND_BIN,
+    path.join(resourcesDir(), 'unbound', 'unbound.exe'),
+    path.join(app.getAppPath(), 'resources', 'unbound', 'unbound.exe'),
+    path.join(app.getAppPath(), '..', 'unbound', 'unbound.exe')
+  ].filter((p): p is string => Boolean(p))
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return path.resolve(candidate)
+  }
+  return null
+}
+
+function resolveCaBundle(binaryPath: string): string | null {
+  const candidates = [
+    process.env.CLASH_PARTY_UNBOUND_CA,
+    path.join(path.dirname(binaryPath), 'ca-bundle.crt'),
+    path.join(resourcesDir(), 'unbound', 'ca-bundle.crt'),
+    path.join(app.getAppPath(), 'resources', 'unbound', 'ca-bundle.crt'),
+    'C:/bin/msys64/ucrt64/etc/ssl/certs/ca-bundle.crt'
+  ].filter((p): p is string => Boolean(p))
+  return candidates.find((p) => existsSync(p)) ?? null
+}
+
+function dnsSourceUrls(dns: Record<string, unknown> | undefined): string[] {
+  const collected = collectDohUpstreams(dns)
+  // collectDohUpstreams maps well-known IPs to their TLS host names. Keep the
+  // original URLs here so 223.5.5.5 and 223.6.6.6 remain separate nodes.
+  if (!dns) return collected
+  const raw: string[] = []
+  for (const field of ['nameserver', 'proxy-server-nameserver', 'direct-nameserver']) {
+    const list = dns[field]
+    if (!Array.isArray(list)) continue
+    for (const item of list) {
+      if (typeof item !== 'string') continue
+      const value = item.trim()
+      if (value.startsWith('https://')) raw.push(value)
+      else if (value.startsWith('tls://')) {
+        const host = value.slice('tls://'.length).split('#')[0].replace(/:\d+$/, '')
+        if (host) raw.push(`https://${host}/dns-query`)
+      }
+    }
+  }
+  return raw.length > 0 ? [...new Set([...raw, ...collected])] : collected
+}
+
+async function resolveEndpoints(urls: string[]): Promise<UnboundEndpoint[]> {
+  const endpoints: UnboundEndpoint[] = []
+  const seen = new Set<string>()
+  for (const raw of urls) {
+    let url: URL
+    try {
+      url = new URL(raw)
+    } catch {
+      continue
+    }
+    if (url.protocol !== 'https:') continue
+    const host = url.hostname.replace(/^\[|\]$/g, '')
+    const authName = DOH_AUTHNAME_BY_IP[host] ?? host
+    const pathAndQuery = `${url.pathname || '/dns-query'}${url.search}`
+    let ips: string[] = []
+    if (isIP(host) === 4) ips = [host]
+    else {
+      try {
+        const looked = await import('node:dns/promises').then((m) =>
+          m.lookup(host, { family: 4, all: true })
+        )
+        ips = looked.map((entry) => entry.address)
+      } catch (e) {
+        lastError = `DoH 上游 ${host} 解析失败: ${e instanceof Error ? e.message : String(e)}`
+        continue
+      }
+    }
+    for (const ip of ips.slice(0, 2)) {
+      const key = `${ip}#${authName}${pathAndQuery}`
+      if (seen.has(key) || isIP(ip) !== 4) continue
+      seen.add(key)
+      endpoints.push({ ip, authName, path: pathAndQuery })
+    }
+  }
+  return endpoints
+}
+
+async function resolveLocalData(
+  hosts: Record<string, string | string[]> | undefined
+): Promise<UnboundLocalData[]> {
+  const records: UnboundLocalData[] = []
+  if (!hosts) return records
+  const seen = new Set<string>()
+  const push = (domain: string, value: string): void => {
+    const key = `${domain}|${value}`
+    if (seen.has(key)) return
+    seen.add(key)
+    records.push({ domain, value })
+  }
+  for (const [domain, rawValues] of Object.entries(hosts)) {
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(domain)) continue
+    const values = Array.isArray(rawValues) ? rawValues : [rawValues]
+    for (const initial of values) {
+      if (typeof initial !== 'string') continue
+      let value = initial.trim()
+      if (isIP(value)) {
+        push(domain, value)
+        continue
+      }
+      // A subscription can map node.example to a front domain. Follow those
+      // aliases here and write the final real addresses into Unbound local-data.
+      const visited = new Set<string>()
+      for (let depth = 0; depth < 8 && value && !isIP(value); depth++) {
+        if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(value) || visited.has(value)) break
+        visited.add(value)
+        const alias = hosts[value]
+        const next = Array.isArray(alias) ? alias[0] : alias
+        if (typeof next !== 'string') break
+        value = next.trim()
+      }
+      if (isIP(value)) {
+        push(domain, value)
+        continue
+      }
+      try {
+        const looked = await import('node:dns/promises').then((m) =>
+          m.lookup(value, { all: true, family: 4 })
+        )
+        for (const entry of looked.slice(0, 4)) push(domain, entry.address)
+      } catch {
+        // Leave this name to the DoH forwarder's normal recursive resolution.
+      }
+    }
+  }
+  return records
+}
+
+/**
+ * Generate unbound.conf from the Mihomo config that is about to be written,
+ * start the sidecar, then rewrite only Mihomo's real-DNS paths to the local
+ * forwarder. Mihomo keeps its Fake-IP inbound and routing map unchanged.
+ */
+export async function applyUnboundToMihomoConfig(profile: IMihomoConfig): Promise<boolean> {
+  if (process.platform !== 'win32') return false
+  const config = await getUnboundConfig()
+  if (!config.enabled || !config.applyToMihomo) return false
+  const binaryPath = resolveUnboundBinary()
+  const caBundle = binaryPath ? resolveCaBundle(binaryPath) : null
+  if (!binaryPath || !caBundle) {
+    lastError = !binaryPath
+      ? '未找到 Unbound 可执行文件。请构建 Unbound fork 并放到 resources/unbound/unbound.exe。'
+      : '未找到 ca-bundle.crt，无法验证 DoH TLS 证书。'
+    return false
+  }
+  lastError = null
+  const rawDns = profile.dns as unknown as Record<string, unknown> | undefined
+  const rawUrls = config.upstreams.length > 0 ? config.upstreams : dnsSourceUrls(rawDns)
+  const fromClash = dnsSourceUrls(rawDns)
+  const urls = fromClash.length > 0 ? fromClash : rawUrls
+  const endpoints = await resolveEndpoints(urls)
+  if (endpoints.length === 0) {
+    if (!lastError) lastError = '当前 Clash 配置里没有可用的 DoH 上游，且 UI 备用列表为空。'
+    return false
+  }
+  const localData = await resolveLocalData(profile.hosts)
+  const generated = buildUnboundConfig({
+    port: config.port,
+    path: config.forwardHttpsPath,
+    endpoints,
+    bootstrapNameservers: [],
+    localData,
+    caBundle: caBundle.replace(/\\/g, '/'),
+    connectTimeoutMs: config.connectTimeoutMs,
+    idleTimeoutMs: config.idleTimeoutMs
+  })
+  await fsp.mkdir(unboundDir(), { recursive: true })
+  await fsp.writeFile(generatedConfigPath(), generated, 'utf8')
+  lastGenerated = generated
+  lastConfigPath = generatedConfigPath()
+  lastBinaryPath = binaryPath
+
+  const dns = profile.dns as IMihomoDNSConfig & Record<string, unknown>
+  const localDns = `udp://${UNBOUND_HOST}:${config.port}`
+  dns.enable = true
+  dns.nameserver = [localDns]
+  dns['proxy-server-nameserver'] = [localDns]
+  dns['direct-nameserver'] = [localDns]
+  dns.fallback = []
+  dns['respect-rules'] = false
+  delete dns['default-nameserver']
+  delete dns['nameserver-policy']
+  delete dns['proxy-server-nameserver-policy']
+  delete profile.hosts
+
+  await ensureUnboundRunning(binaryPath, generated)
+  return true
+}
+
+function stopProcess(): Promise<void> {
+  const current = child
+  child = null
+  if (!current || current.exitCode !== null) return Promise.resolve()
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      try {
+        current.kill()
+      } catch {
+        // already gone
+      }
+      resolve()
+    }, 2500)
+    current.once('exit', () => {
+      clearTimeout(timer)
+      resolve()
+    })
+    try {
+      current.kill()
+    } catch {
+      clearTimeout(timer)
+      resolve()
+    }
+  })
+}
+
+async function ensureUnboundRunning(binaryPath: string, generated: string): Promise<void> {
+  if (lastGenerated !== generated) await stopProcess()
+  lastGenerated = generated
+  if (child && child.exitCode === null) return
+  if (process.platform !== 'win32') return
+  if (startPromise) return startPromise
+  startPromise = (async (): Promise<void> => {
+    mkdirSync(unboundDir(), { recursive: true })
+    try {
+      writeFileSync(logPath(), '')
+    } catch {
+      // A logfile is diagnostic only.
+    }
+    const proc = spawn(binaryPath, ['-d', '-c', lastConfigPath], {
+      cwd: path.dirname(binaryPath),
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: {
+        ...process.env,
+        PATH: `${path.dirname(binaryPath)};${process.env.PATH ?? ''}`
+      }
+    })
+    child = proc
+    const appendLog = (chunk: Buffer): void => {
+      try {
+        appendFileSync(logPath(), chunk)
+      } catch {
+        // ignore
+      }
+    }
+    proc.stdout?.on('data', appendLog)
+    proc.stderr?.on('data', appendLog)
+    proc.once('error', (error) => {
+      lastError = error.message
+      if (child === proc) child = null
+    })
+    proc.once('exit', (code) => {
+      if (child === proc) child = null
+      if (code !== 0 && code !== null) lastError = `Unbound 退出，代码 ${code}`
+    })
+    await new Promise<void>((resolve) => setTimeout(resolve, 350))
+    if (child === proc && proc.exitCode !== null) {
+      const err = readLogTail()
+      if (err) lastError = err
+    }
+  })()
+  try {
+    await startPromise
+  } finally {
+    startPromise = null
+  }
+}
+
+function readLogTail(): string {
+  try {
+    const text = readFileSync(logPath(), 'utf8')
+    return text.slice(-4000)
+  } catch {
+    return ''
+  }
+}
+
+export async function startUnbound(): Promise<void> {
+  const binaryPath = resolveUnboundBinary()
+  if (!binaryPath) {
+    lastError = '未找到 Unbound 可执行文件。'
+    return
+  }
+  lastBinaryPath = binaryPath
+  lastConfigPath = generatedConfigPath()
+  if (!existsSync(lastConfigPath)) {
+    lastError = '尚无生成的配置。请先启用 Unbound 并重新加载核心。'
+    return
+  }
+  const generated = await fsp.readFile(lastConfigPath, 'utf8')
+  await ensureUnboundRunning(binaryPath, generated)
+}
+
+export async function stopUnbound(): Promise<void> {
+  await stopProcess()
+}
+
+export async function restartUnbound(): Promise<void> {
+  await stopProcess()
+  await startUnbound()
+}
+
+export async function getUnboundStatus(): Promise<IUnboundStatus> {
+  const binaryPath = resolveUnboundBinary() ?? lastBinaryPath
+  return {
+    platform: process.platform,
+    supported: process.platform === 'win32',
+    binaryPath,
+    configPath: lastConfigPath,
+    running: Boolean(child && child.exitCode === null),
+    pid: child && child.exitCode === null ? (child.pid ?? null) : null,
+    lastError,
+    logTail: readLogTail()
+  }
+}
+
+export async function getUnboundGeneratedConfig(): Promise<string> {
+  try {
+    return await fsp.readFile(generatedConfigPath(), 'utf8')
+  } catch {
+    return ''
+  }
+}

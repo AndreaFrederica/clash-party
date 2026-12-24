@@ -20,6 +20,13 @@ extraResources:
       - '!**/.DS_Store'
       - '!**/Thumbs.db'
       - '!**/*.map'
+  - from: './resources/unbound/'
+    to: 'unbound'
+    filter:
+      - 'unbound.exe'
+      - '*.dll'
+      - 'ca-bundle.crt'
+      - 'README.md'
 protocols:
   name: 'Clash Party URI Scheme'
   schemes:

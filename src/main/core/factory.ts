@@ -27,6 +27,7 @@ import { decryptAgeContent } from '../utils/age'
 import { DEFAULT_CONTROL_DNS, DEFAULT_CONTROL_SNIFF } from '../../shared/appConfig'
 import { atomicWriteFile } from '../utils/safeFile'
 import { normalizeCoreLogLevel } from './coreLog'
+import { applyUnboundToMihomoConfig } from './unbound'
 import { evaluateDnsOverrideGuard, type DnsOverrideGuardResult } from './dnsOverrideGuard'
 
 const factoryLogger = createLogger('Factory')
@@ -299,6 +300,13 @@ async function generateProfileUnlocked(
   }
   const effectiveLogLevel = normalizeCoreLogLevel(profile['log-level'])
   profile['log-level'] = effectiveLogLevel
+  if (options.updateRuntimeConfig !== false && options.outputPath === undefined) {
+    try {
+      await applyUnboundToMihomoConfig(profile)
+    } catch (error) {
+      factoryLogger.warn('Unbound integration failed; keeping Mihomo DNS config', error)
+    }
+  }
   const nextRuntimeConfigStr = stringify(profile)
   const startupLogLevelOverridden =
     options.ensureStartupLogLevel === true && !['info', 'debug'].includes(effectiveLogLevel)

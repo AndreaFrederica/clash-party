@@ -489,6 +489,7 @@ interface IMihomoDNSConfig {
   fallback?: string[]
   'fallback-filter'?: { [key: string]: boolean | string | string[] }
   'proxy-server-nameserver'?: string[]
+  'proxy-server-nameserver-policy'?: { [key: string]: string | string[] }
   'direct-nameserver'?: string[]
   'direct-nameserver-follow-policy'?: boolean
   'nameserver-policy'?: { [key: string]: string | string[] }

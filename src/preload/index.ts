@@ -95,6 +95,13 @@ const validInvokeChannels = [
   'openFile',
   // Core
   'restartCore',
+  'getUnboundConfig',
+  'getUnboundStatus',
+  'getUnboundGeneratedConfig',
+  'patchUnboundConfig',
+  'startUnbound',
+  'stopUnbound',
+  'restartUnbound',
   'getSmartModelStatus',
   'downloadSmartModel',
   'mihomoHotReloadConfig',

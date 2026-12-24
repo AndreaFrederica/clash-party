@@ -47,6 +47,7 @@ import {
 import { configureAppPaths } from './utils/dirs'
 import { setTrafficUsageEnabled } from './traffic/recorder'
 import { stopMcpServer, syncMcpServer } from './mcp'
+import { stopUnbound } from './core/unbound'
 
 async function getWindowsPowerShellMajorVersion(): Promise<number | null> {
   // 仅 PS 3.0+ 写入 \3\ 键（\1\ 键恒为 2.0，不可用）。
@@ -315,6 +316,7 @@ app
     )
     app.once('will-quit', () => {
       void stopMcpServer()
+      void stopUnbound()
     })
 
     try {

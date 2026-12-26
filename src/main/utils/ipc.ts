@@ -214,14 +214,28 @@ function wrapAsync<T extends AsyncFn>(
   }
 }
 
+type WebHandler = (...args: Parameters<AsyncFn>) => unknown
+const webInvokeHandlers = new Map<string, WebHandler>()
+
 function registerHandlers(handlers: Record<string, AsyncFn | SyncFn>, async = true): void {
   for (const [channel, handler] of Object.entries(handlers)) {
     if (async) {
-      ipcMain.handle(channel, (_e, ...args) => wrapAsync(handler as AsyncFn)(...args))
+      const webHandler = (...args: Parameters<AsyncFn>): Promise<unknown> =>
+        wrapAsync(handler as AsyncFn)(...args)
+      webInvokeHandlers.set(channel, webHandler)
+      ipcMain.handle(channel, (_e, ...args) => webHandler(...args))
     } else {
-      ipcMain.handle(channel, (_e, ...args) => (handler as SyncFn)(...args))
+      const webHandler = (...args: Parameters<SyncFn>): unknown => (handler as SyncFn)(...args)
+      webInvokeHandlers.set(channel, webHandler)
+      ipcMain.handle(channel, (_e, ...args) => webHandler(...args))
     }
   }
+}
+
+export async function invokeWebHandler(channel: string, args: unknown[]): Promise<unknown> {
+  const handler = webInvokeHandlers.get(channel)
+  if (!handler) throw new Error(`Web bridge 不支持该操作：${channel}`)
+  return await handler(...args)
 }
 
 async function fetchMihomoTags(

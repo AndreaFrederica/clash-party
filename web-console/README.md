@@ -3,6 +3,10 @@
 独立、带鉴权的 Linux Web 控制台。它直接管理 Mihomo 核心，不依赖 Electron
 桌面窗口，也不是把 Electron IPC 暴露到公网。
 
+> 如果需要尽可能完整的 Clash Party 功能（全部现有 Electron 页面），另见
+> [`WEB-MODE.md`](./WEB-MODE.md)：它通过鉴权 HTTP/WebSocket IPC 桥让原始 React UI
+> 在浏览器中运行。本文件介绍的 `server.mjs` 是更轻量的独立管理台。
+
 ## 功能
 
 - 管理员登录、scrypt 密码哈希、随机 session Cookie、CSRF 校验、登录限速

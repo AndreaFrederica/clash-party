@@ -48,6 +48,7 @@ import { configureAppPaths } from './utils/dirs'
 import { setTrafficUsageEnabled } from './traffic/recorder'
 import { stopMcpServer, syncMcpServer } from './mcp'
 import { stopUnbound } from './core/unbound'
+import { isWebMode, startWebServer, stopWebServer } from './web/server'
 
 async function getWindowsPowerShellMajorVersion(): Promise<number | null> {
   // 仅 PS 3.0+ 写入 \3\ 键（\1\ 键恒为 2.0，不可用）。
@@ -311,12 +312,16 @@ app
     })
 
     registerIpcMainHandlers()
+    if (isWebMode()) {
+      void startWebServer().catch((error) => mainLogger.error('Web UI mode failed to start', error))
+    }
     void syncMcpServer(appConfig).catch((error) =>
       mainLogger.warn('Failed to start MCP server', error)
     )
     app.once('will-quit', () => {
       void stopMcpServer()
       void stopUnbound()
+      void stopWebServer()
     })
 
     try {

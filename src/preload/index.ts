@@ -255,6 +255,16 @@ type IpcUnsubscribe = () => void
 // 因此 on() 返回一个取消闭包，闭包捕获本次实际注册进 ipcRenderer 的代理，跨调用移除可靠。
 const listenerMap = new Map<ListenChannel, Set<IpcListener>>()
 
+if (process.env.CLASH_PARTY_WEB_MODE === '1') {
+  // The browser bridge cannot receive Electron's main->renderer events
+  // directly. Re-emit the whitelisted channels to the main-process web server.
+  for (const channel of validListenChannels) {
+    ipcRenderer.on(channel, (_event, ...args) => {
+      ipcRenderer.send('web-bridge-event', channel, args)
+    })
+  }
+}
+
 // 安全的 IPC API，只暴露白名单内的 channels
 const electronAPI = {
   ipcRenderer: {

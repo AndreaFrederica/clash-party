@@ -102,14 +102,18 @@ Mihomo external-controller 仍是本机管道/回环，不向公网开放。
 - `window.electron.ipcRenderer.invoke/send/on/removeListener` 兼容 shim
 - 主进程 → renderer 的实时事件白名单（traffic、memory、connections、logs、config updates 等）转发到浏览器
 - `window.electron.process.platform`、`window.api.webUtils` 的基本 shim
+- 浏览器文件选择适配：`getFilePath` 改成 `<input type="file">`，`readTextFile` /
+  `readImageFileDataURL` 读取浏览器 File 对象；拖放资料可生成 `browser-file://...`
+  虚拟路径并由 renderer 读取 File 内容；主题 CSS 导入会经 `writeTheme` 写入服务器
 
 ## 已知限制
 
 这不是把 Electron 完全去掉，Linux 上仍需运行 Electron/Xvfb 和完整
 `node_modules`。浏览器也无法提供真正操作系统级对话框：
 
-- 原生文件选择/保存对话框（`getFilePath`、`openFile`、文件拖放路径）在浏览器中不可用；
-  `webUtils.getPathForFile` 只能拿到文件名
+- 原生“打开文件”已用浏览器文件选择/File API 替代；但 **保存文件对话框** 尚未全部适配，
+  仍会尝试在 Electron 主机上弹窗，浏览器端无法接收保存结果。依赖真实本机路径的外部编辑器
+  `openFile` 也不能代替浏览器下载
 - 系统托盘、置顶浮动窗、原生菜单、应用退出/重启等桌面窗口行为不适用于浏览器页面
 - 系统代理、TUN、防火墙等操作仍作用于服务器主机，而不是访问浏览器的设备；Linux
   服务器上通常没有这些权限/桌面服务，相关按钮可能失败

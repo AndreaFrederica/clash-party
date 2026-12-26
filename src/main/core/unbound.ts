@@ -27,8 +27,12 @@ import {
   type UnboundResolvedRule
 } from '../../shared/unbound'
 
+const linux = process.platform === 'linux'
+const supported = linux || process.platform === 'win32'
+const executable = (name: string): string => (linux ? name : name + '.exe')
 const UNBOUND_HOST = '127.0.0.1'
 const unboundDir = (): string => path.join(dataDir(), 'unbound')
+const controlSocket = (): string => path.join(unboundDir(), 'control.sock')
 const configJsonPath = (): string => path.join(unboundDir(), 'config.json')
 const generatedConfigPath = (): string => path.join(unboundDir(), 'unbound.conf')
 const logPath = (): string => path.join(unboundDir(), 'unbound.log')
@@ -40,7 +44,6 @@ let bootstrapChild: ChildProcess | null = null
 let lastError: string | null = null
 let lastGenerated = ''
 let lastBootstrapGenerated = ''
-let lastConfigPath = generatedConfigPath()
 let lastBinaryPath: string | null = null
 let startPromise: Promise<void> | null = null
 const MIHOMO_MONITOR_PORT = 15455
@@ -67,9 +70,9 @@ export async function patchUnboundConfig(patch: Partial<IUnboundConfig>): Promis
 export function resolveUnboundBinary(): string | null {
   const candidates = [
     process.env.CLASH_PARTY_UNBOUND_BIN,
-    path.join(resourcesDir(), 'unbound', 'unbound.exe'),
-    path.join(app.getAppPath(), 'resources', 'unbound', 'unbound.exe'),
-    path.join(app.getAppPath(), '..', 'unbound', 'unbound.exe')
+    path.join(resourcesDir(), 'unbound', executable('unbound')),
+    path.join(app.getAppPath(), 'resources', 'unbound', executable('unbound')),
+    path.join(app.getAppPath(), '..', 'unbound', executable('unbound'))
   ].filter((p): p is string => Boolean(p))
   for (const candidate of candidates) {
     if (existsSync(candidate)) return path.resolve(candidate)
@@ -80,6 +83,13 @@ export function resolveUnboundBinary(): string | null {
 function resolveCaBundle(binaryPath: string): string | null {
   const candidates = [
     process.env.CLASH_PARTY_UNBOUND_CA,
+    ...(linux
+      ? [
+          '/etc/pki/tls/certs/ca-bundle.crt',
+          '/etc/ssl/certs/ca-certificates.crt',
+          '/etc/ssl/cert.pem'
+        ]
+      : []),
     path.join(path.dirname(binaryPath), 'ca-bundle.crt'),
     path.join(resourcesDir(), 'unbound', 'ca-bundle.crt'),
     path.join(app.getAppPath(), 'resources', 'unbound', 'ca-bundle.crt'),
@@ -375,14 +385,17 @@ async function expandRealDomains(domains: string[]): Promise<string[]> {
  * forwarder. Mihomo keeps its Fake-IP inbound and routing map unchanged.
  */
 export async function applyUnboundToMihomoConfig(profile: IMihomoConfig): Promise<boolean> {
-  if (process.platform !== 'win32') return false
+  if (!supported) return false
   const config = await getUnboundConfig()
-  if (!config.enabled || !config.applyToMihomo) return false
+  if (!config.enabled || !config.applyToMihomo) {
+    await stopProcess()
+    return false
+  }
   const binaryPath = resolveUnboundBinary()
   const caBundle = binaryPath ? resolveCaBundle(binaryPath) : null
   if (!binaryPath || !caBundle) {
     lastError = !binaryPath
-      ? '未找到 Unbound 可执行文件。请构建 Unbound fork 并放到 resources/unbound/unbound.exe。'
+      ? '未找到 Unbound 可执行文件。请设置 CLASH_PARTY_UNBOUND_BIN 指向支持 DoH 的 Unbound。'
       : '未找到 ca-bundle.crt，无法验证 DoH TLS 证书。'
     return false
   }
@@ -427,6 +440,7 @@ export async function applyUnboundToMihomoConfig(profile: IMihomoConfig): Promis
   const generated = buildUnboundConfig({
     port: config.port,
     controlPort: config.controlPort,
+    controlSocket: linux ? controlSocket() : undefined,
     logQueries: config.logQueries,
     fakeIPUpstream,
     realDomains,
@@ -447,22 +461,31 @@ export async function applyUnboundToMihomoConfig(profile: IMihomoConfig): Promis
     customRules,
     nativeConfig: config.nativeConfig
   })
-  const bootstrapGenerated = remoteDnsViaProxy
-    ? buildUnboundConfig({
-        port: config.bootstrapPort,
-        logQueries: false,
-        path: config.forwardHttpsPath,
-        endpoints,
-        bootstrapNameservers: [],
-        localData,
-        caBundle: caBundle.replace(/\\/g, '/'),
-        connectTimeoutMs: config.connectTimeoutMs,
-        idleTimeoutMs: config.idleTimeoutMs,
-        verbosity: 0
-      })
-    : ''
+  // In Fake-IP mode the front resolver forwards to Mihomo. Give Mihomo
+  // a separate real resolver so its outbound lookups cannot loop back.
+  const separateResolver = linux && Boolean(fakeIPUpstream) && !remoteDnsViaProxy
+  const bootstrapGenerated =
+    remoteDnsViaProxy || separateResolver
+      ? buildUnboundConfig({
+          port: config.bootstrapPort,
+          logQueries: false,
+          path: config.forwardHttpsPath,
+          endpoints,
+          bootstrapNameservers: [],
+          localData,
+          caBundle: caBundle.replace(/\\/g, '/'),
+          connectTimeoutMs: config.connectTimeoutMs,
+          idleTimeoutMs: config.idleTimeoutMs,
+          customRules: separateResolver ? customRules : undefined,
+          verbosity: 0
+        })
+      : ''
   await fsp.mkdir(unboundDir(), { recursive: true })
-  const checkconf = path.join(path.dirname(binaryPath), 'unbound-checkconf.exe')
+  const checkconf = path.join(path.dirname(binaryPath), executable('unbound-checkconf'))
+  if (linux && !existsSync(checkconf)) {
+    lastError = '缺少 unbound-checkconf，保留原 DNS 配置'
+    return false
+  }
   if (existsSync(checkconf)) {
     const candidatePath = `${generatedConfigPath()}.candidate`
     await fsp.writeFile(candidatePath, generated, 'utf8')
@@ -472,7 +495,7 @@ export async function applyUnboundToMihomoConfig(profile: IMihomoConfig): Promis
         windowsHide: true,
         env: {
           ...process.env,
-          PATH: `${path.dirname(binaryPath)};${process.env.PATH ?? ''}`
+          PATH: `${path.dirname(binaryPath)}${path.delimiter}${process.env.PATH ?? ''}`
         }
       })
     } catch (error) {
@@ -495,7 +518,7 @@ export async function applyUnboundToMihomoConfig(profile: IMihomoConfig): Promis
           windowsHide: true,
           env: {
             ...process.env,
-            PATH: `${path.dirname(binaryPath)};${process.env.PATH ?? ''}`
+            PATH: `${path.dirname(binaryPath)}${path.delimiter}${process.env.PATH ?? ''}`
           }
         })
       } catch (error) {
@@ -512,12 +535,16 @@ export async function applyUnboundToMihomoConfig(profile: IMihomoConfig): Promis
     await fsp.rm(bootstrapConfigPath(), { force: true }).catch(() => {})
   }
   await fsp.writeFile(generatedConfigPath(), generated, 'utf8')
-  lastGenerated = generated
-  lastConfigPath = generatedConfigPath()
   lastBinaryPath = binaryPath
 
+  await ensureUnboundRunning(binaryPath, generated, bootstrapGenerated)
+  if (!child || (bootstrapGenerated && !bootstrapChild)) {
+    await stopProcess()
+    lastError ||= 'Unbound 启动失败，保留原 DNS 配置'
+    return false
+  }
   const dns = profile.dns as IMihomoDNSConfig & Record<string, unknown>
-  const localDns = `udp://${UNBOUND_HOST}:${config.port}`
+  const localDns = `udp://${UNBOUND_HOST}:${separateResolver ? config.bootstrapPort : config.port}`
   dns.enable = true
   if (realIPMode) {
     // Real-IP mode: Unbound resolves every ordinary domain through DoH and
@@ -567,7 +594,6 @@ export async function applyUnboundToMihomoConfig(profile: IMihomoConfig): Promis
   profile['external-controller'] = `${UNBOUND_HOST}:${MIHOMO_MONITOR_PORT}`
   profile.secret = mihomoMonitorSecret
 
-  await ensureUnboundRunning(binaryPath, generated, bootstrapGenerated)
   return true
 }
 
@@ -608,13 +634,18 @@ async function ensureUnboundRunning(
   generated: string,
   bootstrapGenerated = ''
 ): Promise<void> {
-  if (lastGenerated !== generated || lastBootstrapGenerated !== bootstrapGenerated) {
+  if (
+    lastGenerated !== generated ||
+    lastBootstrapGenerated !== bootstrapGenerated ||
+    (bootstrapGenerated && !bootstrapChild) ||
+    (!child && bootstrapChild)
+  ) {
     await stopProcess()
   }
   lastGenerated = generated
   lastBootstrapGenerated = bootstrapGenerated
   if (child && child.exitCode === null) return
-  if (process.platform !== 'win32') return
+  if (!supported) return
   if (startPromise) return startPromise
   startPromise = (async (): Promise<void> => {
     mkdirSync(unboundDir(), { recursive: true })
@@ -623,15 +654,26 @@ async function ensureUnboundRunning(
     } catch {
       // A logfile is diagnostic only.
     }
-    const proc = spawn(binaryPath, ['-d', '-c', lastConfigPath], {
-      cwd: path.dirname(binaryPath),
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: {
-        ...process.env,
-        PATH: `${path.dirname(binaryPath)};${process.env.PATH ?? ''}`
-      }
-    })
+    // GNOME can move Electron into a separate systemd scope. Have Linux
+    // terminate both resolvers even when the parent exits without will-quit.
+    const spawnResolver = (file: string): ChildProcess => {
+      const guard = linux && existsSync('/usr/bin/setpriv')
+      const args = ['-d', '-c', file]
+      return spawn(
+        guard ? '/usr/bin/setpriv' : binaryPath,
+        guard ? ['--pdeathsig', 'TERM', '--', binaryPath, ...args] : args,
+        {
+          cwd: path.dirname(binaryPath),
+          windowsHide: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+          env: {
+            ...process.env,
+            PATH: `${path.dirname(binaryPath)}${path.delimiter}${process.env.PATH ?? ''}`
+          }
+        }
+      )
+    }
+    const proc = spawnResolver(generatedConfigPath())
     child = proc
     const appendLog = (chunk: Buffer): void => {
       try {
@@ -656,15 +698,7 @@ async function ensureUnboundRunning(
       } catch {
         // A logfile is diagnostic only.
       }
-      const boot = spawn(binaryPath, ['-d', '-c', bootstrapConfigPath()], {
-        cwd: path.dirname(binaryPath),
-        windowsHide: true,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        env: {
-          ...process.env,
-          PATH: `${path.dirname(binaryPath)};${process.env.PATH ?? ''}`
-        }
-      })
+      const boot = spawnResolver(bootstrapConfigPath())
       bootstrapChild = boot
       const appendBootstrapLog = (chunk: Buffer): void => {
         try {
@@ -713,15 +747,14 @@ export async function startUnbound(): Promise<void> {
     return
   }
   lastBinaryPath = binaryPath
-  lastConfigPath = generatedConfigPath()
-  if (!existsSync(lastConfigPath)) {
+  if (!existsSync(generatedConfigPath())) {
     lastError = '尚无生成的配置。请先启用 Unbound 并重新加载核心。'
     return
   }
-  const generated = await fsp.readFile(lastConfigPath, 'utf8')
+  const generated = await fsp.readFile(generatedConfigPath(), 'utf8')
   const config = await getUnboundConfig()
   let bootstrapGenerated = ''
-  if (config.remoteDnsViaProxy) {
+  if (config.remoteDnsViaProxy || (linux && existsSync(bootstrapConfigPath()))) {
     try {
       bootstrapGenerated = await fsp.readFile(bootstrapConfigPath(), 'utf8')
     } catch {
@@ -744,9 +777,9 @@ export async function getUnboundStatus(): Promise<IUnboundStatus> {
   const binaryPath = resolveUnboundBinary() ?? lastBinaryPath
   return {
     platform: process.platform,
-    supported: process.platform === 'win32',
+    supported,
     binaryPath,
-    configPath: lastConfigPath,
+    configPath: generatedConfigPath(),
     running: Boolean(child && child.exitCode === null),
     pid: child && child.exitCode === null ? (child.pid ?? null) : null,
     bootstrapRunning: Boolean(bootstrapChild && bootstrapChild.exitCode === null),
@@ -772,18 +805,24 @@ export async function getUnboundStats(): Promise<Record<string, string>> {
   const config = await getUnboundConfig()
   const binaryPath = resolveUnboundBinary()
   if (!binaryPath) return {}
-  const control = path.join(path.dirname(binaryPath), 'unbound-control.exe')
+  const control = path.join(path.dirname(binaryPath), executable('unbound-control'))
   if (!existsSync(control)) return {}
   try {
     const { stdout } = await execFileAsync(
       control,
-      ['-c', lastConfigPath, '-s', `${UNBOUND_HOST}@${config.controlPort}`, 'stats_noreset'],
+      [
+        '-c',
+        generatedConfigPath(),
+        '-s',
+        linux ? controlSocket() : `${UNBOUND_HOST}@${config.controlPort}`,
+        'stats_noreset'
+      ],
       {
         timeout: 4000,
         windowsHide: true,
         env: {
           ...process.env,
-          PATH: `${path.dirname(binaryPath)};${process.env.PATH ?? ''}`
+          PATH: `${path.dirname(binaryPath)}${path.delimiter}${process.env.PATH ?? ''}`
         }
       }
     )

@@ -25,9 +25,11 @@ const authLabel = (authName: string): string => {
   return authName
 }
 
-const formatZoneUpstream = (zone: ForwardZoneView): string => {
+const formatZoneUpstream = (zone: ForwardZoneView, config: IUnboundConfig): string => {
   if (zone.addrs.length === 1 && /^127\.0\.0\.1@\d+$/.test(zone.addrs[0])) {
-    return 'Mihomo Fake-IP'
+    return config.dnsMode === 'real-ip'
+      ? `Mihomo 远程代理 DNS${config.dnsProxyGroup ? ` (${config.dnsProxyGroup})` : ''}`
+      : 'Mihomo Fake-IP'
   }
   const labels = zone.addrs.map((address) => {
     const [ipAndPort, authName] = address.split('#')
@@ -99,7 +101,7 @@ export function createDnsUpstreamResolver(
     const zone = zones.find(
       (item) => item.name === '' || domain === item.name || domain.endsWith(`.${item.name}`)
     )
-    return zone ? formatZoneUpstream(zone) : '未知'
+    return zone ? formatZoneUpstream(zone, config) : '未知'
   }
 }
 

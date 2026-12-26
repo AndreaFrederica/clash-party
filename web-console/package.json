@@ -1,0 +1,13 @@
+{
+  "name": "clash-party-web-console",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Authenticated standalone web console for managing Clash Party Mihomo listeners and proxy groups",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "yaml": "^2.6.0"
+  }
+}

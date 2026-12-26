@@ -1,0 +1,20 @@
+[Unit]
+Description=Clash Party Web Console
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=clashweb
+Group=clashweb
+WorkingDirectory=/opt/clash-party/web-console
+EnvironmentFile=/etc/clash-party-web.env
+ExecStart=/usr/bin/node /opt/clash-party/web-console/server.mjs
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

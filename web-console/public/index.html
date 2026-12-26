@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Clash Party Web Console</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div id="boot" class="center-page">
+      <div class="spinner"></div>
+      <span>正在检查登录状态…</span>
+    </div>
+
+    <main id="loginView" class="center-page" hidden>
+      <form id="loginForm" class="login-card">
+        <div class="brand-mark">CP</div>
+        <h1>Clash Party</h1>
+        <p class="muted">Web Console · 需要管理员登录</p>
+        <label
+          >用户名<input
+            id="loginUser"
+            name="username"
+            autocomplete="username"
+            value="admin"
+            required
+        /></label>
+        <label
+          >密码<input
+            id="loginPass"
+            name="password"
+            type="password"
+            autocomplete="current-password"
+            required
+        /></label>
+        <div id="loginError" class="error" role="alert"></div>
+        <button class="primary wide" type="submit">登录</button>
+        <p class="hint">
+          首次启动密码由服务器环境变量 <code>PARTY_WEB_ADMIN_PASSWORD</code> 设置。
+        </p>
+      </form>
+    </main>
+
+    <div id="appView" hidden>
+      <header class="topbar">
+        <div class="logo">Clash Party <span>Web Console</span></div>
+        <div class="top-status">
+          <span id="statusDot" class="dot"></span><span id="statusText">正在连接…</span>
+        </div>
+        <div class="userbox">
+          <span id="userName" class="muted"></span
+          ><button id="logoutBtn" class="ghost small">退出登录</button>
+        </div>
+      </header>
+      <div class="layout">
+        <nav class="sidebar">
+          <button class="nav-item active" data-tab="overview">概览</button>
+          <button class="nav-item" data-tab="listeners">
+            代理入口 <span id="navListenerCount" class="count">0</span>
+          </button>
+          <button class="nav-item" data-tab="proxies">代理组与节点</button>
+          <button class="nav-item" data-tab="connections">活动连接</button>
+        </nav>
+        <div class="content">
+          <section id="tab-overview" class="tab-panel">
+            <div class="title-row">
+              <div>
+                <h1>控制台概览</h1>
+                <p class="muted">Mihomo 核心、流量与入口状态</p>
+              </div>
+              <button id="refreshOverview" class="ghost">刷新</button>
+            </div>
+            <div class="stat-grid">
+              <div class="stat-card">
+                <span class="stat-label">Mihomo</span><strong id="coreStatus">—</strong
+                ><small id="corePid" class="muted"></small>
+              </div>
+              <div class="stat-card">
+                <span class="stat-label">版本</span><strong id="coreVersion">—</strong
+                ><small class="muted">核心版本</small>
+              </div>
+              <div class="stat-card">
+                <span class="stat-label">活动连接</span><strong id="activeConnections">0</strong
+                ><small class="muted">当前连接数</small>
+              </div>
+              <div class="stat-card">
+                <span class="stat-label">代理入口</span><strong id="listenerStat">0 / 0</strong
+                ><small class="muted">已启用 / 全部</small>
+              </div>
+            </div>
+            <div class="two-col">
+              <div class="panel">
+                <h2>累计流量</h2>
+                <div class="traffic-row">
+                  <span>上传</span><strong id="uploadTotal">0 B</strong>
+                </div>
+                <div class="traffic-row">
+                  <span>下载</span><strong id="downloadTotal">0 B</strong>
+                </div>
+              </div>
+              <div class="panel">
+                <h2>安全状态</h2>
+                <ul class="check-list">
+                  <li>管理员登录已启用</li>
+                  <li>会话 Cookie：HttpOnly / SameSite=Strict</li>
+                  <li>写操作需要 CSRF Token</li>
+                  <li>Mihomo 控制器只监听 127.0.0.1</li>
+                </ul>
+              </div>
+            </div>
+            <div class="panel">
+              <div class="panel-head">
+                <h2>核心与控制台日志</h2>
+                <button id="refreshStatusBtn" class="ghost small">刷新</button>
+              </div>
+              <pre id="statusLogs" class="logs"></pre>
+            </div>
+          </section>
+
+          <section id="tab-listeners" class="tab-panel" hidden>
+            <div class="title-row">
+              <div>
+                <h1>代理入口</h1>
+                <p class="muted">
+                  独立的标准 HTTP/SOCKS 出口，可直接填入 sub2api 账户代理或地区出口。
+                </p>
+              </div>
+              <div class="actions">
+                <button id="addListener" class="primary">+ 新增入口</button
+                ><button id="saveListeners" class="success">保存并应用</button>
+              </div>
+            </div>
+            <div class="notice">
+              出口目标与标准 Mihomo
+              代理组/节点列表相同。选择代理组后，可以在「代理组与节点」页面切换该组当前节点，入口出口会跟随变化。订阅刷新不会覆盖这里的
+              listeners。
+            </div>
+            <div id="listenerList" class="list-stack"></div>
+            <p class="hint">
+              如果控制台在 Docker 中，请让 Mihomo 与 sub2api
+              处在同一私网，并将监听地址设为容器可达地址。不要将未认证的监听器发布到公网。
+            </p>
+          </section>
+
+          <section id="tab-proxies" class="tab-panel" hidden>
+            <div class="title-row">
+              <div>
+                <h1>代理组与节点</h1>
+                <p class="muted">与客户端代理页面一致的 Selector 组切换。</p>
+              </div>
+              <button id="refreshProxies" class="ghost">刷新</button>
+            </div>
+            <div id="proxyList" class="list-stack"></div>
+          </section>
+
+          <section id="tab-connections" class="tab-panel" hidden>
+            <div class="title-row">
+              <div>
+                <h1>活动连接</h1>
+                <p class="muted">当前经过 Mihomo 的连接与软件来源。</p>
+              </div>
+              <button id="refreshConnections" class="ghost">刷新</button>
+            </div>
+            <div id="connectionList" class="list-stack"></div>
+          </section>
+        </div>
+      </div>
+    </div>
+    <div id="toast" class="toast" hidden></div>
+    <script src="/app.js"></script>
+  </body>
+</html>

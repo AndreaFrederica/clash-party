@@ -19,7 +19,8 @@ import {
   Traffic,
   Tun,
   Unbound,
-  DnsRecords
+  DnsRecords,
+  Listeners
 } from './route-pages'
 
 export { useDeferredRoutePreload } from './route-pages'
@@ -72,6 +73,10 @@ const routes = [
   {
     path: '/dns-records',
     element: <DnsRecords />
+  },
+  {
+    path: '/listeners',
+    element: <Listeners />
   },
   {
     path: '/sniffer',

@@ -21,6 +21,7 @@ import SniffCard from '@renderer/components/sider/sniff-card'
 import OverrideCard from '@renderer/components/sider/override-card'
 import ConnCard from '@renderer/components/sider/conn-card'
 import DnsRecordCard from '@renderer/components/sider/dns-record-card'
+import ListenersCard from '@renderer/components/sider/listeners-card'
 import LogCard from '@renderer/components/sider/log-card'
 import MihomoCoreCard from '@renderer/components/sider/mihomo-core-card'
 import ResourceCard from '@renderer/components/sider/resource-card'
@@ -37,6 +38,7 @@ const componentMap: Record<SiderCardKey, React.FC<{ iconOnly?: boolean; expanded
   tun: TunSwitcher,
   profile: ProfileCard,
   proxy: ProxyCard,
+  listeners: ListenersCard,
   mihomo: MihomoCoreCard,
   connection: ConnCard,
   dnsrecord: DnsRecordCard,

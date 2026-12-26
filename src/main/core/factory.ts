@@ -28,6 +28,7 @@ import { DEFAULT_CONTROL_DNS, DEFAULT_CONTROL_SNIFF } from '../../shared/appConf
 import { atomicWriteFile } from '../utils/safeFile'
 import { normalizeCoreLogLevel } from './coreLog'
 import { applyUnboundToMihomoConfig } from './unbound'
+import { applyManagedListenersToMihomoConfig } from './listeners'
 import { evaluateDnsOverrideGuard, type DnsOverrideGuardResult } from './dnsOverrideGuard'
 
 const factoryLogger = createLogger('Factory')
@@ -305,6 +306,11 @@ async function generateProfileUnlocked(
       await applyUnboundToMihomoConfig(profile)
     } catch (error) {
       factoryLogger.warn('Unbound integration failed; keeping Mihomo DNS config', error)
+    }
+    try {
+      await applyManagedListenersToMihomoConfig(profile)
+    } catch (error) {
+      factoryLogger.warn('Managed listener injection failed', error)
     }
   }
   const nextRuntimeConfigStr = stringify(profile)

@@ -7,6 +7,7 @@ type SiderCardKey =
   | 'tun'
   | 'profile'
   | 'proxy'
+  | 'listeners'
   | 'rule'
   | 'resource'
   | 'override'
@@ -333,6 +334,7 @@ interface IAppConfig {
   overrideCardStatus?: CardStatus
   profileCardStatus?: CardStatus
   proxyCardStatus?: CardStatus
+  listenersCardStatus?: CardStatus
   networkCardStatus?: CardStatus
   resourceCardStatus?: CardStatus
   ruleCardStatus?: CardStatus

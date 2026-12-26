@@ -27,6 +27,7 @@ export const DEFAULT_SIDER_ORDER: SiderCardKey[] = [
   'tun',
   'profile',
   'proxy',
+  'listeners',
   'rule',
   'resource',
   'override',

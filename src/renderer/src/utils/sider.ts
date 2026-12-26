@@ -7,6 +7,7 @@ export const SIDER_CARD_ROUTES: Record<SiderCardKey, string> = {
   tun: '/tun',
   profile: '/profiles',
   proxy: '/proxies',
+  listeners: '/listeners',
   rule: '/rules',
   resource: '/resources',
   override: '/override',
@@ -35,6 +36,14 @@ export function mergeSiderOrder(saved: string[] = []): SiderCardKey[] {
     if (from >= 0 && to >= 0) {
       merged.splice(from, 1)
       merged.splice(to + 1, 0, 'dnsrecord')
+    }
+  }
+  if (!saved.includes('listeners')) {
+    const from = merged.indexOf('listeners')
+    const to = merged.indexOf('proxy')
+    if (from >= 0 && to >= 0) {
+      merged.splice(from, 1)
+      merged.splice(to + 1, 0, 'listeners')
     }
   }
   return merged

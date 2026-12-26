@@ -410,6 +410,7 @@
   "sider.cards.resources": "Rec. externos",
   "sider.cards.override": "Sobrescrita",
   "sider.cards.connections": "Conexões",
+  "sider.cards.listeners": "Listeners",
   "sider.cards.dnsRecords": "Registros DNS",
   "sider.cards.core": "Configurações do núcleo",
   "sider.cards.dns": "Sobrescrita de DNS",

@@ -17,6 +17,7 @@ const ResourcesPage = createPreloadablePage(() => import('@renderer/pages/resour
 const DNSPage = createPreloadablePage(() => import('@renderer/pages/dns'))
 const UnboundPage = createPreloadablePage(() => import('@renderer/pages/unbound'))
 const DnsRecordsPage = createPreloadablePage(() => import('@renderer/pages/dns-records'))
+const ListenersPage = createPreloadablePage(() => import('@renderer/pages/listeners'))
 const SnifferPage = createPreloadablePage(() => import('@renderer/pages/sniffer'))
 const SubStorePage = createPreloadablePage(() => import('@renderer/pages/substore'))
 const TrafficPage = createPreloadablePage(() => import('@renderer/pages/traffic'))
@@ -36,6 +37,7 @@ export const Resources = ResourcesPage.Page
 export const DNS = DNSPage.Page
 export const Unbound = UnboundPage.Page
 export const DnsRecords = DnsRecordsPage.Page
+export const Listeners = ListenersPage.Page
 export const Sniffer = SnifferPage.Page
 export const SubStore = SubStorePage.Page
 export const Traffic = TrafficPage.Page
@@ -54,6 +56,7 @@ const remainingPageLoaders: Array<() => Promise<unknown>> = [
   DNSPage.preload,
   UnboundPage.preload,
   DnsRecordsPage.preload,
+  ListenersPage.preload,
   SnifferPage.preload,
   ResourcesPage.preload,
   OverridePage.preload,

@@ -209,6 +209,10 @@ interface IpcApi {
   startUnbound: () => Promise<void>
   stopUnbound: () => Promise<void>
   restartUnbound: () => Promise<void>
+  getManagedListeners: () => Promise<import('../../../shared/listeners').IManagedListener[]>
+  patchManagedListeners: (
+    listeners: import('../../../shared/listeners').IManagedListener[]
+  ) => Promise<import('../../../shared/listeners').IManagedListener[]>
   getSmartModelStatus: () => Promise<ISmartModelStatus>
   downloadSmartModel: (variant: SmartModelVariant) => Promise<ISmartModelStatus>
   mihomoHotReloadConfig: () => Promise<void>
@@ -427,6 +431,8 @@ export const {
   startUnbound,
   stopUnbound,
   restartUnbound,
+  getManagedListeners,
+  patchManagedListeners,
   getSmartModelStatus,
   downloadSmartModel,
   mihomoHotReloadConfig,

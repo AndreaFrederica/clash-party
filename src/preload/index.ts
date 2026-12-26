@@ -105,6 +105,8 @@ const validInvokeChannels = [
   'startUnbound',
   'stopUnbound',
   'restartUnbound',
+  'getManagedListeners',
+  'patchManagedListeners',
   'getSmartModelStatus',
   'downloadSmartModel',
   'mihomoHotReloadConfig',

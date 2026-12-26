@@ -114,6 +114,7 @@ import {
   startUnbound,
   stopUnbound
 } from '../core/unbound'
+import { getManagedListeners, saveManagedListeners } from '../core/listeners'
 import {
   listWebdavBackups,
   webdavBackup,
@@ -393,6 +394,12 @@ const asyncHandlers: Record<string, AsyncFn> = {
   startUnbound,
   stopUnbound,
   restartUnbound,
+  getManagedListeners,
+  patchManagedListeners: async (listeners: import('../../shared/listeners').IManagedListener[]) => {
+    const result = await saveManagedListeners(listeners)
+    await restartCore()
+    return result
+  },
   getSmartModelStatus,
   downloadSmartModel,
   mihomoHotReloadConfig,

@@ -410,6 +410,7 @@
   "sider.cards.resources": "外部資源",
   "sider.cards.override": "覆寫",
   "sider.cards.connections": "連接",
+  "sider.cards.listeners": "代理入口",
   "sider.cards.dnsRecords": "DNS 記錄",
   "sider.cards.core": "內核設置",
   "sider.cards.dns": "DNS 覆寫",

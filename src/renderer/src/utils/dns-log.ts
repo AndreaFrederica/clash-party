@@ -27,9 +27,13 @@ const authLabel = (authName: string): string => {
 
 const formatZoneUpstream = (zone: ForwardZoneView, config: IUnboundConfig): string => {
   if (zone.addrs.length === 1 && /^127\.0\.0\.1@\d+$/.test(zone.addrs[0])) {
-    return config.dnsMode === 'real-ip'
-      ? `Mihomo 远程代理 DNS${config.dnsProxyGroup ? ` (${config.dnsProxyGroup})` : ''}`
-      : 'Mihomo Fake-IP'
+    if (config.remoteDnsViaProxy) {
+      const via = config.dnsProxyGroup ? ` (${config.dnsProxyGroup})` : ''
+      return config.dnsMode === 'real-ip'
+        ? `Mihomo 远程代理 DNS${via}`
+        : `Mihomo DNS${via}（Fake-IP 本地 / 真实解析经远程代理）`
+    }
+    return 'Mihomo Fake-IP'
   }
   const labels = zone.addrs.map((address) => {
     const [ipAndPort, authName] = address.split('#')

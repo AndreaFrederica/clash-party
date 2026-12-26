@@ -193,7 +193,7 @@ const Unbound: React.FC = () => {
           />
         </SettingItem>
         <SettingItem
-          title="真实 IP 模式下通过远程代理出口解析普通 DNS（节点域名走独立 Bootstrap，避免循环依赖）"
+          title="通过远程代理出口解析 DNS（Fake-IP 模式下的真实域名/过滤域名也会走远程；节点域名走独立 Bootstrap，避免循环依赖）"
           divider
         >
           <Switch
@@ -463,7 +463,7 @@ const Unbound: React.FC = () => {
             {status?.running ? `运行中 · PID ${status.pid}` : '未运行'}
           </Chip>
         </SettingItem>
-        {config.dnsMode === 'real-ip' && config.remoteDnsViaProxy && (
+        {config.remoteDnsViaProxy && (
           <SettingItem title="远程 DNS Bootstrap 进程" divider>
             <Chip size="sm" color={status?.bootstrapRunning ? 'success' : 'danger'}>
               {status?.bootstrapRunning ? `运行中 · PID ${status.bootstrapPid}` : '未运行'}

@@ -63,11 +63,13 @@ override through the real Unbound sidecar.
 
 ## Remote real-IP DNS with bootstrap
 
-For `dnsMode: real-ip` + `remoteDnsViaProxy: true`, Unbound still accepts
+`remoteDnsViaProxy: true` now works in both DNS modes. Unbound still accepts
 client queries on its main port, but its default forward zone points to
-Mihomo's redir-host DNS listener. Mihomo's `nameserver` uses native DoH URLs
-tagged with the selected proxy group (for example
-`https://dns.alidns.com/dns-query#<encoded group>`), so DNS requests leave
+Mihomo's DNS listener. In `real-ip` this is redir-host; in `fake-ip`, ordinary
+names stay local Fake-IP while excluded names and their CNAME targets resolve
+to real addresses. Mihomo's `nameserver` uses native DoH URLs tagged with the
+selected proxy group (for example
+`https://dns.alidns.com/dns-query#<encoded group>`), so real DNS requests leave
 through the remote proxy exit. A second loopback-only Unbound instance
 (`bootstrapPort`, default 15354) resolves proxy-node hostnames and DIRECT
 destinations through direct DoH. Both Unbound processes share local-data for

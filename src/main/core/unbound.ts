@@ -398,7 +398,7 @@ export async function applyUnboundToMihomoConfig(profile: IMihomoConfig): Promis
   }
   const localData = await resolveLocalData(profile.hosts)
   const realIPMode = config.dnsMode === 'real-ip'
-  const remoteDnsViaProxy = realIPMode && config.remoteDnsViaProxy
+  const remoteDnsViaProxy = config.remoteDnsViaProxy
   let remoteDnsGroup = ''
   if (remoteDnsViaProxy) {
     const selectedGroup = resolveRemoteDnsGroup(profile, config.dnsProxyGroup)
@@ -417,11 +417,8 @@ export async function applyUnboundToMihomoConfig(profile: IMihomoConfig): Promis
   const filterDomains = Array.isArray(rawDns?.['fake-ip-filter'])
     ? rawDns['fake-ip-filter'].filter((v): v is string => typeof v === 'string')
     : []
-  const realDomains = fakeIPMode
-    ? await expandRealDomains(filterDomains)
-    : remoteDnsViaProxy
-      ? []
-      : filterDomains
+  const expandedFilterDomains = fakeIPMode ? await expandRealDomains(filterDomains) : filterDomains
+  const realDomains = remoteDnsViaProxy ? [] : expandedFilterDomains
   const { rules: customRules, errors: ruleErrors } = await resolveDomainRules(config.domainRules)
   if (ruleErrors.length > 0) {
     lastError = ruleErrors.join('; ')
@@ -542,6 +539,16 @@ export async function applyUnboundToMihomoConfig(profile: IMihomoConfig): Promis
     dns.nameserver = remoteNameservers
     dns['proxy-server-nameserver'] = [bootstrapDns]
     dns['direct-nameserver'] = [bootstrapDns]
+    if (fakeIPMode && rawDns?.['fake-ip-filter-mode'] !== 'whitelist') {
+      // Mihomo must also skip Fake-IP for CNAME targets of fake-ip-filter
+      // names, otherwise the target would be assigned a Fake-IP even though
+      // its source name is excluded. Its resolver now uses the remote DoH
+      // nameserver above, so these real replies also leave through the proxy.
+      const existing = Array.isArray(dns['fake-ip-filter'])
+        ? (dns['fake-ip-filter'] as unknown[]).filter((v): v is string => typeof v === 'string')
+        : []
+      dns['fake-ip-filter'] = [...new Set([...existing, ...expandedFilterDomains])]
+    }
   } else {
     dns.nameserver = [localDns]
     dns['proxy-server-nameserver'] = [localDns]
@@ -714,7 +721,7 @@ export async function startUnbound(): Promise<void> {
   const generated = await fsp.readFile(lastConfigPath, 'utf8')
   const config = await getUnboundConfig()
   let bootstrapGenerated = ''
-  if (config.dnsMode === 'real-ip' && config.remoteDnsViaProxy) {
+  if (config.remoteDnsViaProxy) {
     try {
       bootstrapGenerated = await fsp.readFile(bootstrapConfigPath(), 'utf8')
     } catch {

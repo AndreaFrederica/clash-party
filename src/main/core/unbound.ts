@@ -32,10 +32,14 @@ const unboundDir = (): string => path.join(dataDir(), 'unbound')
 const configJsonPath = (): string => path.join(unboundDir(), 'config.json')
 const generatedConfigPath = (): string => path.join(unboundDir(), 'unbound.conf')
 const logPath = (): string => path.join(unboundDir(), 'unbound.log')
+const bootstrapConfigPath = (): string => path.join(unboundDir(), 'unbound-bootstrap.conf')
+const bootstrapLogPath = (): string => path.join(unboundDir(), 'unbound-bootstrap.log')
 
 let child: ChildProcess | null = null
+let bootstrapChild: ChildProcess | null = null
 let lastError: string | null = null
 let lastGenerated = ''
+let lastBootstrapGenerated = ''
 let lastConfigPath = generatedConfigPath()
 let lastBinaryPath: string | null = null
 let startPromise: Promise<void> | null = null
@@ -249,6 +253,33 @@ async function resolveDomainRules(
   return { rules, errors }
 }
 
+function resolveRemoteDnsGroup(
+  profile: IMihomoConfig,
+  requested: string
+): { name?: string; error?: string } {
+  const groups = Array.isArray(profile['proxy-groups'])
+    ? (profile['proxy-groups'] as Array<{ name?: unknown }>)
+    : []
+  const proxies = Array.isArray(profile.proxies)
+    ? (profile.proxies as Array<{ name?: unknown }>)
+    : []
+  const names = new Set<string>(['DIRECT', 'REJECT', 'REJECT-DROP', 'PASS'])
+  for (const item of [...groups, ...proxies]) {
+    if (typeof item?.name === 'string' && item.name) names.add(item.name)
+  }
+  const wanted = requested.trim()
+  if (wanted) {
+    if (names.has(wanted)) return { name: wanted }
+    return { error: `远程 DNS 代理出口不存在：${wanted}` }
+  }
+  const firstGroup = groups.find((item) => {
+    if (typeof item?.name !== 'string' || !item.name) return false
+    return !['GLOBAL', 'DIRECT', 'REJECT', 'REJECT-DROP', 'PASS'].includes(item.name.toUpperCase())
+  })
+  if (firstGroup && typeof firstGroup.name === 'string') return { name: firstGroup.name }
+  return { error: '找不到可用的代理组作为远程 DNS 出口；请在 Unbound 设置中填写出口代理组名称。' }
+}
+
 async function resolveLocalData(
   hosts: Record<string, string | string[]> | undefined
 ): Promise<UnboundLocalData[]> {
@@ -367,14 +398,30 @@ export async function applyUnboundToMihomoConfig(profile: IMihomoConfig): Promis
   }
   const localData = await resolveLocalData(profile.hosts)
   const realIPMode = config.dnsMode === 'real-ip'
+  const remoteDnsViaProxy = realIPMode && config.remoteDnsViaProxy
+  let remoteDnsGroup = ''
+  if (remoteDnsViaProxy) {
+    const selectedGroup = resolveRemoteDnsGroup(profile, config.dnsProxyGroup)
+    if (!selectedGroup.name) {
+      lastError = selectedGroup.error ?? '无法选择远程 DNS 代理出口'
+      return false
+    }
+    remoteDnsGroup = selectedGroup.name
+  }
   const fakeIPMode = !realIPMode && rawDns?.['enhanced-mode'] === 'fake-ip'
   const mihomoListen = String(rawDns?.listen ?? '').trim()
   const fakeIPUpstream =
-    fakeIPMode && mihomoListen ? mihomoListen.replace(/:(\d+)$/, '@$1') : undefined
+    (fakeIPMode || remoteDnsViaProxy) && mihomoListen
+      ? mihomoListen.replace(/:(\d+)$/, '@$1')
+      : undefined
   const filterDomains = Array.isArray(rawDns?.['fake-ip-filter'])
     ? rawDns['fake-ip-filter'].filter((v): v is string => typeof v === 'string')
     : []
-  const realDomains = fakeIPMode ? await expandRealDomains(filterDomains) : filterDomains
+  const realDomains = fakeIPMode
+    ? await expandRealDomains(filterDomains)
+    : remoteDnsViaProxy
+      ? []
+      : filterDomains
   const { rules: customRules, errors: ruleErrors } = await resolveDomainRules(config.domainRules)
   if (ruleErrors.length > 0) {
     lastError = ruleErrors.join('; ')
@@ -403,6 +450,20 @@ export async function applyUnboundToMihomoConfig(profile: IMihomoConfig): Promis
     customRules,
     nativeConfig: config.nativeConfig
   })
+  const bootstrapGenerated = remoteDnsViaProxy
+    ? buildUnboundConfig({
+        port: config.bootstrapPort,
+        logQueries: false,
+        path: config.forwardHttpsPath,
+        endpoints,
+        bootstrapNameservers: [],
+        localData,
+        caBundle: caBundle.replace(/\\/g, '/'),
+        connectTimeoutMs: config.connectTimeoutMs,
+        idleTimeoutMs: config.idleTimeoutMs,
+        verbosity: 0
+      })
+    : ''
   await fsp.mkdir(unboundDir(), { recursive: true })
   const checkconf = path.join(path.dirname(binaryPath), 'unbound-checkconf.exe')
   if (existsSync(checkconf)) {
@@ -427,6 +488,32 @@ export async function applyUnboundToMihomoConfig(profile: IMihomoConfig): Promis
     await fsp.rm(candidatePath, { force: true }).catch(() => {})
     lastError = null
   }
+  if (bootstrapGenerated) {
+    const bootstrapCandidate = `${bootstrapConfigPath()}.candidate`
+    await fsp.writeFile(bootstrapCandidate, bootstrapGenerated, 'utf8')
+    if (existsSync(checkconf)) {
+      try {
+        await execFileAsync(checkconf, [bootstrapCandidate], {
+          timeout: 5000,
+          windowsHide: true,
+          env: {
+            ...process.env,
+            PATH: `${path.dirname(binaryPath)};${process.env.PATH ?? ''}`
+          }
+        })
+      } catch (error) {
+        const failure = error as { stderr?: string; message?: string }
+        const raw = (failure.stderr || failure.message || String(error)).trim()
+        lastError = `Unbound Bootstrap 配置校验失败: ${raw.split(/\r?\n/).slice(-5).join(' ')}`
+        await fsp.rm(bootstrapCandidate, { force: true }).catch(() => {})
+        return false
+      }
+    }
+    await fsp.writeFile(bootstrapConfigPath(), bootstrapGenerated, 'utf8')
+    await fsp.rm(bootstrapCandidate, { force: true }).catch(() => {})
+  } else {
+    await fsp.rm(bootstrapConfigPath(), { force: true }).catch(() => {})
+  }
   await fsp.writeFile(generatedConfigPath(), generated, 'utf8')
   lastGenerated = generated
   lastConfigPath = generatedConfigPath()
@@ -440,9 +527,26 @@ export async function applyUnboundToMihomoConfig(profile: IMihomoConfig): Promis
     // Mihomo uses redir-host mapping instead of issuing synthetic addresses.
     dns['enhanced-mode'] = 'redir-host'
   }
-  dns.nameserver = [localDns]
-  dns['proxy-server-nameserver'] = [localDns]
-  dns['direct-nameserver'] = [localDns]
+  if (remoteDnsViaProxy) {
+    // Remote real-IP mode: ordinary DNS is resolved by Mihomo through the
+    // selected proxy exit. Proxy-node hostnames use a separate bootstrap
+    // Unbound instance on a dedicated loopback port to avoid a resolution
+    // cycle. DIRECT destinations keep using that local bootstrap resolver.
+    const suffix = `#${encodeURIComponent(remoteDnsGroup)}`
+    const remoteNameservers = [
+      ...new Set(
+        endpoints.map((endpoint) => `https://${endpoint.authName}${endpoint.path}${suffix}`)
+      )
+    ]
+    const bootstrapDns = `udp://${UNBOUND_HOST}:${config.bootstrapPort}`
+    dns.nameserver = remoteNameservers
+    dns['proxy-server-nameserver'] = [bootstrapDns]
+    dns['direct-nameserver'] = [bootstrapDns]
+  } else {
+    dns.nameserver = [localDns]
+    dns['proxy-server-nameserver'] = [localDns]
+    dns['direct-nameserver'] = [localDns]
+  }
   dns.fallback = []
   dns['respect-rules'] = false
   delete dns['default-nameserver']
@@ -456,13 +560,11 @@ export async function applyUnboundToMihomoConfig(profile: IMihomoConfig): Promis
   profile['external-controller'] = `${UNBOUND_HOST}:${MIHOMO_MONITOR_PORT}`
   profile.secret = mihomoMonitorSecret
 
-  await ensureUnboundRunning(binaryPath, generated)
+  await ensureUnboundRunning(binaryPath, generated, bootstrapGenerated)
   return true
 }
 
-function stopProcess(): Promise<void> {
-  const current = child
-  child = null
+function stopChildProcess(current: ChildProcess | null): Promise<void> {
   if (!current || current.exitCode !== null) return Promise.resolve()
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
@@ -486,9 +588,24 @@ function stopProcess(): Promise<void> {
   })
 }
 
-async function ensureUnboundRunning(binaryPath: string, generated: string): Promise<void> {
-  if (lastGenerated !== generated) await stopProcess()
+async function stopProcess(): Promise<void> {
+  const current = child
+  child = null
+  const bootstrap = bootstrapChild
+  bootstrapChild = null
+  await Promise.all([stopChildProcess(current), stopChildProcess(bootstrap)])
+}
+
+async function ensureUnboundRunning(
+  binaryPath: string,
+  generated: string,
+  bootstrapGenerated = ''
+): Promise<void> {
+  if (lastGenerated !== generated || lastBootstrapGenerated !== bootstrapGenerated) {
+    await stopProcess()
+  }
   lastGenerated = generated
+  lastBootstrapGenerated = bootstrapGenerated
   if (child && child.exitCode === null) return
   if (process.platform !== 'win32') return
   if (startPromise) return startPromise
@@ -526,6 +643,40 @@ async function ensureUnboundRunning(binaryPath: string, generated: string): Prom
       if (child === proc) child = null
       if (code !== 0 && code !== null) lastError = `Unbound 退出，代码 ${code}`
     })
+    if (bootstrapGenerated && (!bootstrapChild || bootstrapChild.exitCode !== null)) {
+      try {
+        writeFileSync(bootstrapLogPath(), '')
+      } catch {
+        // A logfile is diagnostic only.
+      }
+      const boot = spawn(binaryPath, ['-d', '-c', bootstrapConfigPath()], {
+        cwd: path.dirname(binaryPath),
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: {
+          ...process.env,
+          PATH: `${path.dirname(binaryPath)};${process.env.PATH ?? ''}`
+        }
+      })
+      bootstrapChild = boot
+      const appendBootstrapLog = (chunk: Buffer): void => {
+        try {
+          appendFileSync(bootstrapLogPath(), chunk)
+        } catch {
+          // ignore
+        }
+      }
+      boot.stdout?.on('data', appendBootstrapLog)
+      boot.stderr?.on('data', appendBootstrapLog)
+      boot.once('error', (error) => {
+        lastError = `Unbound Bootstrap 启动失败: ${error.message}`
+        if (bootstrapChild === boot) bootstrapChild = null
+      })
+      boot.once('exit', (code) => {
+        if (bootstrapChild === boot) bootstrapChild = null
+        if (code !== 0 && code !== null) lastError = `Unbound Bootstrap 退出，代码 ${code}`
+      })
+    }
     await new Promise<void>((resolve) => setTimeout(resolve, 350))
     if (child === proc && proc.exitCode !== null) {
       const err = readLogTail()
@@ -561,7 +712,16 @@ export async function startUnbound(): Promise<void> {
     return
   }
   const generated = await fsp.readFile(lastConfigPath, 'utf8')
-  await ensureUnboundRunning(binaryPath, generated)
+  const config = await getUnboundConfig()
+  let bootstrapGenerated = ''
+  if (config.dnsMode === 'real-ip' && config.remoteDnsViaProxy) {
+    try {
+      bootstrapGenerated = await fsp.readFile(bootstrapConfigPath(), 'utf8')
+    } catch {
+      bootstrapGenerated = ''
+    }
+  }
+  await ensureUnboundRunning(binaryPath, generated, bootstrapGenerated)
 }
 
 export async function stopUnbound(): Promise<void> {
@@ -582,6 +742,9 @@ export async function getUnboundStatus(): Promise<IUnboundStatus> {
     configPath: lastConfigPath,
     running: Boolean(child && child.exitCode === null),
     pid: child && child.exitCode === null ? (child.pid ?? null) : null,
+    bootstrapRunning: Boolean(bootstrapChild && bootstrapChild.exitCode === null),
+    bootstrapPid:
+      bootstrapChild && bootstrapChild.exitCode === null ? (bootstrapChild.pid ?? null) : null,
     lastError,
     logTail: readLogTail()
   }

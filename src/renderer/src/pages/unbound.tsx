@@ -192,6 +192,39 @@ const Unbound: React.FC = () => {
             }
           />
         </SettingItem>
+        <SettingItem
+          title="真实 IP 模式下通过远程代理出口解析普通 DNS（节点域名走独立 Bootstrap，避免循环依赖）"
+          divider
+        >
+          <Switch
+            size="sm"
+            isSelected={config.remoteDnsViaProxy}
+            onValueChange={(remoteDnsViaProxy) => setConfig({ ...config, remoteDnsViaProxy })}
+          />
+        </SettingItem>
+        <SettingItem
+          title="远程 DNS 代理出口组/节点名称（留空自动选择配置里的第一个代理组）"
+          divider
+        >
+          <Input
+            size="sm"
+            className="w-64"
+            placeholder="自动选择，例如 Kumopass"
+            value={config.dnsProxyGroup}
+            onValueChange={(dnsProxyGroup) => setConfig({ ...config, dnsProxyGroup })}
+          />
+        </SettingItem>
+        <SettingItem title="Bootstrap DNS 端口（仅 127.0.0.1，用于节点域名等引导解析）" divider>
+          <Input
+            size="sm"
+            className="w-32"
+            type="number"
+            value={String(config.bootstrapPort)}
+            onValueChange={(value) =>
+              setConfig({ ...config, bootstrapPort: Number(value) || 15354 })
+            }
+          />
+        </SettingItem>
         <SettingItem title="监听端口（仅 127.0.0.1）" divider>
           <Input
             size="sm"
@@ -430,6 +463,13 @@ const Unbound: React.FC = () => {
             {status?.running ? `运行中 · PID ${status.pid}` : '未运行'}
           </Chip>
         </SettingItem>
+        {config.dnsMode === 'real-ip' && config.remoteDnsViaProxy && (
+          <SettingItem title="远程 DNS Bootstrap 进程" divider>
+            <Chip size="sm" color={status?.bootstrapRunning ? 'success' : 'danger'}>
+              {status?.bootstrapRunning ? `运行中 · PID ${status.bootstrapPid}` : '未运行'}
+            </Chip>
+          </SettingItem>
+        )}
         <SettingItem title="可执行文件" divider>
           <span className="text-sm break-all">{status?.binaryPath ?? '未找到'}</span>
         </SettingItem>

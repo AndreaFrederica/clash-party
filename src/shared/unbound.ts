@@ -9,6 +9,9 @@ export interface UnboundDomainRule {
 export interface IUnboundConfig {
   enabled: boolean
   dnsMode: 'fake-ip' | 'real-ip'
+  remoteDnsViaProxy: boolean
+  dnsProxyGroup: string
+  bootstrapPort: number
   port: number
   controlPort: number
   logQueries: boolean
@@ -37,11 +40,16 @@ export interface IUnboundStatus {
   pid: number | null
   lastError: string | null
   logTail: string
+  bootstrapRunning?: boolean
+  bootstrapPid?: number | null
 }
 
 export const DEFAULT_UNBOUND_CONFIG: IUnboundConfig = {
   enabled: false,
   dnsMode: 'fake-ip',
+  remoteDnsViaProxy: false,
+  dnsProxyGroup: '',
+  bootstrapPort: 15354,
   port: 15353,
   controlPort: 15454,
   logQueries: true,
@@ -64,6 +72,7 @@ export const DEFAULT_UNBOUND_CONFIG: IUnboundConfig = {
 export function normalizeUnboundConfig(raw: Partial<IUnboundConfig> | null): IUnboundConfig {
   const port = Number(raw?.port)
   const controlPort = Number(raw?.controlPort)
+  const bootstrapPort = Number(raw?.bootstrapPort)
   const numberInRange = (value: unknown, fallback: number, min: number, max: number): number => {
     const number = Number(value)
     return Number.isFinite(number) ? Math.min(max, Math.max(min, Math.floor(number))) : fallback
@@ -71,6 +80,12 @@ export function normalizeUnboundConfig(raw: Partial<IUnboundConfig> | null): IUn
   return {
     enabled: raw?.enabled === true,
     dnsMode: raw?.dnsMode === 'real-ip' ? 'real-ip' : 'fake-ip',
+    remoteDnsViaProxy: raw?.remoteDnsViaProxy === true,
+    dnsProxyGroup: typeof raw?.dnsProxyGroup === 'string' ? raw.dnsProxyGroup.trim() : '',
+    bootstrapPort:
+      Number.isInteger(bootstrapPort) && bootstrapPort >= 1024 && bootstrapPort <= 65535
+        ? bootstrapPort
+        : DEFAULT_UNBOUND_CONFIG.bootstrapPort,
     port:
       Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : DEFAULT_UNBOUND_CONFIG.port,
     controlPort:

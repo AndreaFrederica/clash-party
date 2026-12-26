@@ -60,3 +60,22 @@ full Unbound clauses (for example `server:` or `forward-zone:`); generated
 configs are checked with `unbound-checkconf.exe` before replacing the active
 file. Verified all three upstream modes plus a native `local-zone`/`local-data`
 override through the real Unbound sidecar.
+
+## Remote real-IP DNS with bootstrap
+
+For `dnsMode: real-ip` + `remoteDnsViaProxy: true`, Unbound still accepts
+client queries on its main port, but its default forward zone points to
+Mihomo's redir-host DNS listener. Mihomo's `nameserver` uses native DoH URLs
+tagged with the selected proxy group (for example
+`https://dns.alidns.com/dns-query#<encoded group>`), so DNS requests leave
+through the remote proxy exit. A second loopback-only Unbound instance
+(`bootstrapPort`, default 15354) resolves proxy-node hostnames and DIRECT
+destinations through direct DoH. Both Unbound processes share local-data for
+nodes; this breaks the otherwise circular dependency when the remote DNS
+server or a proxy node itself needs resolution. Proxy group is selected from
+`dnsProxyGroup` or automatically from the first configured proxy group.
+
+Verified on Windows with the first Selector group: Mihomo logs showed DNS
+connections to `dns.alidns.com:443` routed via the selected remote node, the
+main Unbound and bootstrap both listened on 15353/15354, direct queries
+returned real addresses, and proxy traffic returned HTTP 204.

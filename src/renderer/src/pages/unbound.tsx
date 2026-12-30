@@ -165,7 +165,7 @@ const Unbound: React.FC = () => {
 
   return (
     <BasePage title="Unbound DNS">
-      <SettingCard title="Windows 原生 DoH 解析进程">
+      <SettingCard title="Unbound 原生 DoH 解析进程">
         <SettingItem title="启用 Unbound 集成" divider>
           <Switch
             size="sm"
@@ -234,15 +234,19 @@ const Unbound: React.FC = () => {
             onValueChange={(value) => setConfig({ ...config, port: Number(value) || 15353 })}
           />
         </SettingItem>
-        <SettingItem title="Unbound 本地控制端口（127.0.0.1，用于 stats 与日志接口）" divider>
-          <Input
-            size="sm"
-            className="w-32"
-            type="number"
-            value={String(config.controlPort)}
-            onValueChange={(value) => setConfig({ ...config, controlPort: Number(value) || 15454 })}
-          />
-        </SettingItem>
+        {status?.platform !== 'linux' && (
+          <SettingItem title="Unbound 本地控制端口（127.0.0.1，用于 stats 与日志接口）" divider>
+            <Input
+              size="sm"
+              className="w-32"
+              type="number"
+              value={String(config.controlPort)}
+              onValueChange={(value) =>
+                setConfig({ ...config, controlPort: Number(value) || 15454 })
+              }
+            />
+          </SettingItem>
+        )}
         <SettingItem title="DoH 路径" divider>
           <Input
             size="sm"
@@ -463,8 +467,8 @@ const Unbound: React.FC = () => {
             {status?.running ? `运行中 · PID ${status.pid}` : '未运行'}
           </Chip>
         </SettingItem>
-        {config.remoteDnsViaProxy && (
-          <SettingItem title="远程 DNS Bootstrap 进程" divider>
+        {(config.remoteDnsViaProxy || status?.bootstrapRunning) && (
+          <SettingItem title="真实地址解析进程（Bootstrap）" divider>
             <Chip size="sm" color={status?.bootstrapRunning ? 'success' : 'danger'}>
               {status?.bootstrapRunning ? `运行中 · PID ${status.bootstrapPid}` : '未运行'}
             </Chip>
@@ -489,7 +493,7 @@ const Unbound: React.FC = () => {
       <SettingCard title="DNS 统计接口（unbound-control stats_noreset）">
         {Object.keys(stats).length === 0 ? (
           <div className="text-sm opacity-70">
-            暂无统计数据。请确认 Unbound 正在运行，且资源目录包含 unbound-control.exe。
+            暂无统计数据。请确认 Unbound 正在运行，且资源目录包含 unbound-control。
           </div>
         ) : (
           <>

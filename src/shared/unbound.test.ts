@@ -7,6 +7,23 @@ import {
 } from './unbound'
 
 describe('Unbound config generation', () => {
+  it('uses a private Linux control socket instead of a TCP control port', () => {
+    const text = buildUnboundConfig({
+      port: 15353,
+      controlPort: 15454,
+      controlSocket: '/home/test/control.sock',
+      path: '/dns-query',
+      endpoints: [],
+      bootstrapNameservers: [],
+      localData: [],
+      caBundle: '/etc/ssl/cert.pem',
+      connectTimeoutMs: 5000,
+      idleTimeoutMs: 30000
+    })
+    expect(text).toContain('control-interface: "/home/test/control.sock"')
+    expect(text).not.toContain('control-port:')
+  })
+
   it('generates native DoH forward zones and local-data', () => {
     const text = buildUnboundConfig({
       port: 15353,
